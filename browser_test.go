@@ -16,14 +16,27 @@ import (
 	tls "github.com/saucesteals/tlsx"
 )
 
+// requireNothingRunning waits for connections and transports to end.
+func requireNothingRunning(t *testing.T) {
+	require.Eventually(t, func() bool { return !areConnsRunning() && !areTransportsRunning() }, 2*time.Second, 5*time.Millisecond)
+}
+
 func TestBrowserFirstFlight(t *testing.T) {
 	server := newUDPConnLocalhost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	go DialAddr(ctx, server.LocalAddr().String(), &tls.Config{ServerName: "site.example", NextProtos: []string{"h3"}}, &Config{
-		InitialPacketSize: 1250,
-		Browser:           &Browser{DestinationConnectionIDLength: 8, Chromium: true},
-	})
+	done := make(chan struct{})
+	defer func() {
+		cancel()
+		<-done
+		requireNothingRunning(t)
+	}()
+	go func() {
+		defer close(done)
+		DialAddr(ctx, server.LocalAddr().String(), &tls.Config{ServerName: "site.example", NextProtos: []string{"h3"}}, &Config{
+			InitialPacketSize: 1250,
+			Browser:           &Browser{DestinationConnectionIDLength: 8, Chromium: true},
+		})
+	}()
 
 	hello := make(map[int]byte)
 	var opener handshake.LongHeaderOpener
@@ -105,6 +118,7 @@ func TestBrowserScatter(t *testing.T) {
 }
 
 func TestCorkIsBounded(t *testing.T) {
+	defer requireNothingRunning(t)
 	config := testdata.GetTLSConfig()
 	config.NextProtos = []string{"x"}
 	ln, err := ListenAddr("127.0.0.1:0", config, nil)
