@@ -80,7 +80,7 @@ func newBrowserConn(conn *quic.Conn, config *Browser, maxFieldSectionSize int) (
 		if err != nil {
 			return nil, err
 		}
-		*s.stream = &uniStream{str: str, queue: []byte{s.typ}}
+		*s.stream = &uniStream{conn: conn, str: str, queue: []byte{s.typ}}
 	}
 	b.decoder = dynqpack.NewDecoder(config.setting(settingQPACKMaxTableCapacity), uint64(maxFieldSectionSize), b.decoderStream.write)
 
@@ -119,18 +119,23 @@ func (b *browserConn) useRemembered(limits qpackLimits) {
 	b.encoder.SetPeer(limits.capacity, limits.blocked)
 }
 
-func (b *browserConn) handleSettings(other map[uint64]uint64) error {
+func (b *browserConn) handleSettings(other map[uint64]uint64) (ErrCode, error) {
 	limits := qpackLimits{other[settingQPACKMaxTableCapacity], other[settingQPACKBlockedStreams]}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if r := b.remembered; r != nil && r.capacity > 0 && (limits.capacity != r.capacity || limits.blocked < r.blocked) {
-		return errors.New("QPACK limits differ from those of the resumed session")
+	if b.remember != nil {
+		b.remember(limits) // even if they end this connection, for the next one
+	}
+	if r := b.remembered; r != nil && r.capacity > 0 {
+		if limits.capacity != r.capacity {
+			return errCodeQPACKDecoderStream, errors.New("QPACK capacity differs from that of the resumed session")
+		}
+		if limits.blocked < r.blocked {
+			return ErrCodeSettingsError, errors.New("fewer blocked streams than in the resumed session")
+		}
 	}
 	b.encoder.SetPeer(limits.capacity, limits.blocked)
-	if b.remember != nil {
-		b.remember(limits)
-	}
-	return nil
+	return 0, nil
 }
 
 // writeRequest writes a HEADERS frame, along with everything that precedes it.
@@ -181,7 +186,8 @@ func (b *browserConn) decode(ctx context.Context, id quic.StreamID, block []byte
 // uniStream is an outgoing critical stream. Writes never block, and the stream
 // type goes out along with the first one.
 type uniStream struct {
-	str *quic.SendStream
+	conn *quic.Conn
+	str  *quic.SendStream
 
 	mu      sync.Mutex
 	queue   []byte
@@ -196,7 +202,8 @@ func (s *uniStream) write(p []byte) {
 		return
 	}
 	if err := s.str.TryWriteAll(s.queue); !errors.Is(err, quic.ErrWouldBlock) {
-		s.queue = nil // other errors mean that the connection is gone
+		s.queue = nil
+		s.failed(err)
 		return
 	}
 	s.writing = true
@@ -215,8 +222,17 @@ func (s *uniStream) drain() {
 		}
 		s.mu.Unlock()
 		if _, err := s.str.Write(p); err != nil {
+			s.failed(err)
 			return // leaves writing set, so nothing is sent anymore
 		}
+	}
+}
+
+// failed ends the connection if the peer refuses a critical stream. Any other error
+// means that the connection is gone, or its 0-RTT data was rejected.
+func (s *uniStream) failed(err error) {
+	if _, refused := errors.AsType[*quic.StreamError](err); refused {
+		go s.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeClosedCriticalStream), "")
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -258,4 +259,101 @@ func TestBrowserUnreachable(t *testing.T) {
 	defer cancel()
 	err := tr.Connect(ctx, silent.LocalAddr().String(), false)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+// TestBrowser0RTTRejectedForMany checks that requests whose early data was refused
+// share one new connection, and that the old one does not linger.
+func TestBrowser0RTTRejectedForMany(t *testing.T) {
+	config := getTLSConfig()
+	config.SetSessionTicketKeys([][32]byte{{1}})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, r.URL.Path) })
+	tr := browserTransport()
+	defer tr.Close()
+	tr.TLSClientConfig.ClientSessionCache = tls.NewLRUClientSessionCache(10)
+	var mu sync.Mutex
+	var conns []*quic.Conn
+	tr.Dial = func(ctx context.Context, addr string, tlsConfig *tls.Config, config *quic.Config) (*quic.Conn, error) {
+		conn, err := quic.DialAddrEarly(ctx, addr, tlsConfig, config)
+		mu.Lock()
+		defer mu.Unlock()
+		conns = append(conns, conn)
+		return conn, err
+	}
+	get := func(url string) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		resp, err := tr.RoundTrip(req)
+		if err == nil {
+			_, err = io.Copy(io.Discard, resp.Body)
+		}
+		return err
+	}
+	start := func(early bool) string {
+		conn := newUDPConnLocalhost(t)
+		server := &Server{TLSConfig: config, Handler: handler, QUICConfig: &quic.Config{Allow0RTT: early}}
+		go server.Serve(conn)
+		t.Cleanup(func() { server.Close() })
+		return "https://" + strings.Replace(conn.LocalAddr().String(), "127.0.0.1", "localhost", 1)
+	}
+	require.NoError(t, get(start(true)))
+	time.Sleep(50 * time.Millisecond) // for the session ticket
+	tr.CloseIdleConnections()
+
+	conns = nil
+	url := start(false)
+	errs := make(chan error, 20)
+	for range cap(errs) {
+		go func() { errs <- get(url) }()
+	}
+	for range cap(errs) {
+		require.NoError(t, <-errs)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, conns, 2)
+	require.Error(t, conns[0].Context().Err())
+	require.NoError(t, conns[1].Context().Err())
+}
+
+// TestBrowserRelearnsLimits checks that a server may change its QPACK limits.
+func TestBrowserRelearnsLimits(t *testing.T) {
+	var learned qpackLimits
+	b := &browserConn{Browser: testBrowser, encoder: dynqpack.NewEncoder(), remember: func(l qpackLimits) { learned = l }}
+	b.useRemembered(qpackLimits{capacity: 4096, blocked: 100})
+	code, err := b.handleSettings(map[uint64]uint64{settingQPACKMaxTableCapacity: 8192, settingQPACKBlockedStreams: 100})
+	require.Error(t, err)
+	require.Equal(t, errCodeQPACKDecoderStream, code)
+	require.Equal(t, qpackLimits{capacity: 8192, blocked: 100}, learned)
+}
+
+// TestBrowserDoesNotWait checks that no kind of request waits for the cork to expire.
+func TestBrowserDoesNotWait(t *testing.T) {
+	conn := newUDPConnLocalhost(t)
+	server := &Server{TLSConfig: getTLSConfig(), Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.Copy(io.Discard, r.Body) })}
+	go server.Serve(conn)
+	defer server.Close()
+	tr := browserTransport()
+	defer tr.Close()
+	url := "https://" + strings.Replace(conn.LocalAddr().String(), "127.0.0.1", "localhost", 1)
+	for name, body := range map[string]func() io.Reader{
+		"none":    func() io.Reader { return nil },
+		"empty":   func() io.Reader { return http.NoBody },
+		"unknown": func() io.Reader { return io.MultiReader(strings.NewReader("abc")) },
+		"known":   func() io.Reader { return strings.NewReader("abc") },
+	} {
+		fastest := time.Hour
+		for range 20 {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body())
+			require.NoError(t, err)
+			start := time.Now()
+			resp, err := tr.RoundTrip(req)
+			require.NoError(t, err)
+			fastest = min(fastest, time.Since(start))
+			resp.Body.Close()
+			cancel()
+		}
+		require.Less(t, fastest, 4*time.Millisecond, name)
+	}
 }

@@ -155,6 +155,32 @@ func TestDecodeBlocksUntilCanceled(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
+func TestDecodeAfterCancellation(t *testing.T) {
+	var sent []byte
+	decoder := NewDecoder(4096, 1000, func(b []byte) { sent = append(sent, b...) })
+	_ = decoder.ReadInstructions(bytes.NewReader([]byte{0x3f, 0xe1, 0x1f, 0x41, 'a', 1, 'b'}))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	decoder.Cancel(4)
+	_, err := decoder.Decode(ctx, 4, []byte{2, 0, 0x80})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, []byte{0x44}, sent) // and no acknowledgment
+}
+
+func TestDecodeStopsAtLimit(t *testing.T) {
+	decoder := NewDecoder(4096, 1000, func([]byte) {})
+	fields, err := decoder.Decode(context.Background(), 0, append([]byte{0, 0}, bytes.Repeat([]byte{0xd1}, 100000)...))
+	require.NoError(t, err)
+	require.Len(t, fields, 1000/42+1) // :method GET counts as 42 bytes
+}
+
+func TestEncoderWithoutDynamicTable(t *testing.T) {
+	encoder := NewEncoder()
+	encoder.SetPeer(0, 0)
+	instructions, _ := encoder.Encode(0, []field{{Name: "a", Value: "b"}})
+	require.Empty(t, instructions)
+}
+
 func FuzzDecoder(f *testing.F) {
 	f.Add([]byte{0x3f, 0xe1, 0x1f, 0xc1, 1, 'a'}, []byte{2, 0, 0x80})
 	f.Add([]byte{}, []byte{0, 0, 0xd1, 0x51, 1, 'a', 0x10, 0x00})
@@ -164,9 +190,9 @@ func FuzzDecoder(f *testing.F) {
 		if decoder.table.used > decoder.table.capacity {
 			t.Fatal("table too large")
 		}
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		_, _ = decoder.Decode(ctx, 0, section)
+		if required, err := requiredBy(decoder, section); err == nil && required <= decoder.table.inserted() {
+			_, _ = decoder.Decode(context.Background(), 0, section)
+		}
 		_ = NewEncoder().ReadInstructions(bytes.NewReader(section))
 	})
 }

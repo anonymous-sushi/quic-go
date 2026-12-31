@@ -343,8 +343,8 @@ func (c *rawConn) handleControlStream(str *quic.ReceiveStream) {
 		return
 	}
 	if c.browser != nil {
-		if err := c.browser.handleSettings(sf.Other); err != nil {
-			c.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeSettingsError), "")
+		if code, err := c.browser.handleSettings(sf.Other); err != nil {
+			c.conn.CloseWithError(quic.ApplicationErrorCode(code), err.Error())
 			return
 		}
 	}

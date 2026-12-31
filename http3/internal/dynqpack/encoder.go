@@ -31,6 +31,9 @@ func (e *Encoder) SetPeer(maxCapacity, maxBlocked uint64) {
 	const limit = 65536 // Chromium's own
 	e.maxCapacity, e.maxBlocked = maxCapacity, maxBlocked
 	e.table.setCapacity(min(maxCapacity, limit))
+	if maxCapacity == 0 {
+		return // RFC 9204 forbids instructions then
+	}
 	e.pending = appendInteger(e.pending, 0x20, 5, e.table.capacity)
 }
 

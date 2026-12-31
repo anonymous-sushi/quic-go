@@ -52,6 +52,7 @@ type roundTripperWithCount struct {
 	clientConn clientConn
 
 	useCount atomic.Int64
+	rejected atomic.Bool // the server refused 0-RTT data, which ended the connection
 }
 
 // IsIdle reports whether no request is using the connection.
@@ -241,7 +242,7 @@ func (t *Transport) doRoundTripOpt(req *http.Request, opt RoundTripOpt, isRetrie
 	}
 
 	if cl.dialErr != nil {
-		t.removeClient(hostname)
+		t.removeClient(hostname, cl)
 		return nil, cl.dialErr
 	}
 	traceGotConn(trace, cl.conn, isReused)
@@ -261,11 +262,12 @@ func (t *Transport) doRoundTripOpt(req *http.Request, opt RoundTripOpt, isRetrie
 			return nil, err
 		default:
 		}
-		if early && cl.conn.Context().Err() != nil {
+		rejected := t.Browser != nil && (errors.Is(err, quic.Err0RTTRejected) || early && cl.rejected.Load())
+		if early && !rejected && cl.conn.Context().Err() != nil {
 			select {
 			case <-cl.conn.HandshakeComplete():
 			default:
-				t.removeClient(hostname)
+				t.removeClient(hostname, cl)
 				return nil, &HandshakeError{err}
 			}
 		}
@@ -273,9 +275,12 @@ func (t *Transport) doRoundTripOpt(req *http.Request, opt RoundTripOpt, isRetrie
 			return nil, err
 		}
 
-		t.removeClient(hostname)
-		if t.Browser != nil && errors.Is(err, quic.Err0RTTRejected) {
-			// The server ignored the request. Its session must not be offered again.
+		t.removeClient(hostname, cl)
+		if rejected {
+			// The server ignored all requests. Its session must not be offered again.
+			if !cl.rejected.Swap(true) {
+				cl.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeNoError), "")
+			}
 			req = req.WithContext(context.WithValue(req.Context(), freshSessionKey{}, true))
 			return t.doRoundTripOpt(req, opt, true)
 		}
@@ -327,7 +332,7 @@ func (t *Transport) Connect(ctx context.Context, host string, confirmed bool) er
 		return context.Cause(ctx)
 	}
 	if cl.dialErr != nil {
-		t.removeClient(host)
+		t.removeClient(host, cl)
 		return cl.dialErr
 	}
 	if !confirmed {
@@ -337,7 +342,7 @@ func (t *Transport) Connect(ctx context.Context, host string, confirmed bool) er
 	case <-cl.conn.HandshakeComplete():
 		return nil
 	case <-cl.conn.Context().Done():
-		t.removeClient(host)
+		t.removeClient(host, cl)
 		return context.Cause(cl.conn.Context())
 	case <-ctx.Done():
 		return context.Cause(ctx)
@@ -591,13 +596,13 @@ func (t *Transport) resolveUDPAddr(ctx context.Context, network, addr string) (*
 	return &net.UDPAddr{IP: ip.IP, Port: port, Zone: ip.Zone}, nil
 }
 
-func (t *Transport) removeClient(hostname string) {
+// removeClient forgets a connection, unless another one has taken its place.
+func (t *Transport) removeClient(hostname string, cl *roundTripperWithCount) {
 	t.mutex.Lock()
 	defer t.mutex.Unlock()
-	if t.clients == nil {
-		return
+	if t.clients[hostname] == cl {
+		delete(t.clients, hostname)
 	}
-	delete(t.clients, hostname)
 }
 
 // NewClientConn creates a new HTTP/3 client connection on top of a QUIC connection.

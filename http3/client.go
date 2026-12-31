@@ -381,6 +381,21 @@ func (r *cancelingReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
+// uncorkingBody uncorks when it is read again, so after its first part has been written.
+type uncorkingBody struct {
+	io.ReadCloser
+	uncork func()
+	begun  bool
+}
+
+func (b *uncorkingBody) Read(p []byte) (int, error) {
+	if b.begun {
+		b.uncork()
+	}
+	b.begun = true
+	return b.ReadCloser.Read(p)
+}
+
 func (c *ClientConn) sendRequestBody(str *RequestStream, body io.ReadCloser, contentLength int64) error {
 	defer body.Close()
 	buf := make([]byte, bodyCopyBufferSize)
@@ -424,7 +439,7 @@ func (c *ClientConn) doRequest(req *http.Request, str *RequestStream) (*http.Res
 		sendingReqFailed = true
 	}
 	if !sendingReqFailed {
-		if req.Body == nil {
+		if req.Body == nil || req.Body == http.NoBody {
 			traceWroteRequest(trace, nil)
 			str.Close()
 			uncork()
@@ -432,13 +447,14 @@ func (c *ClientConn) doRequest(req *http.Request, str *RequestStream) (*http.Res
 			// send the request body asynchronously
 			go func() {
 				defer str.Close()
+				defer uncork()
 				contentLength := int64(-1)
 				// According to the documentation for http.Request.ContentLength,
 				// a value of 0 with a non-nil Body is also treated as unknown content length.
 				if req.ContentLength > 0 {
 					contentLength = req.ContentLength
 				}
-				err := c.sendRequestBody(str, req.Body, contentLength)
+				err := c.sendRequestBody(str, &uncorkingBody{ReadCloser: req.Body, uncork: uncork}, contentLength)
 				traceWroteRequest(trace, err)
 				if err != nil {
 					if c.logger != nil {

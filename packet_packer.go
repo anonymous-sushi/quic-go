@@ -575,7 +575,7 @@ func (p *packetPacker) maybeGetCryptoPacket(
 		maxPacketSize -= pl.length
 	}
 	if encLevel == protocol.EncryptionInitial {
-		if frames := p.cryptoStreamManager.initialStream.popFlight(); frames != nil {
+		if frames := p.cryptoStreamManager.initialStream.popFlight(maxPacketSize, v); frames != nil {
 			pl.frames = scatter(append(pl.frames, frames...), maxPacketSize, &p.rand, v)
 			pl.length += maxPacketSize
 			pl.ordered = true

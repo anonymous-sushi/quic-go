@@ -240,9 +240,20 @@ func (s *initialCryptoStream) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// popFlight returns the frames of a browser's next first-flight packet, if any.
-func (s *initialCryptoStream) popFlight() []ackhandler.Frame {
+// popFlight returns the frames of a browser's next first-flight packet, if any. When
+// they do not fit into size, because of a long token, ordinary frames carry the rest.
+func (s *initialCryptoStream) popFlight(size protocol.ByteCount, v protocol.Version) []ackhandler.Frame {
 	if s == nil || len(s.flight) == 0 {
+		return nil
+	}
+	for _, f := range s.flight[0] {
+		size -= f.Length(v)
+	}
+	if size < 0 {
+		for _, packet := range s.flight {
+			s.retransmissions = append(s.retransmissions, packet...)
+		}
+		s.flight = nil
 		return nil
 	}
 	var frames []ackhandler.Frame

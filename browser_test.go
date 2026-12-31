@@ -145,3 +145,71 @@ func TestCorkIsBounded(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "hello", string(b))
 }
+
+// TestBrowserLongToken covers tokens that leave no room for Chromium's first packets.
+func TestBrowserLongToken(t *testing.T) {
+	defer requireNothingRunning(t)
+	config := testdata.GetTLSConfig()
+	config.NextProtos = []string{"x"}
+	ln, err := ListenAddr("127.0.0.1:0", config, nil)
+	require.NoError(t, err)
+	defer ln.Close()
+	for _, size := range []int{1, 100, 300, 500, 900, 1100} {
+		tokens := NewLRUTokenStore(1, 1)
+		tokens.Put("localhost", &ClientToken{data: make([]byte, size)})
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		conn, err := DialAddr(ctx, ln.Addr().String(), &tls.Config{ServerName: "localhost", InsecureSkipVerify: true, NextProtos: []string{"x"}}, &Config{
+			InitialPacketSize: 1250,
+			TokenStore:        tokens,
+			Browser:           &Browser{DestinationConnectionIDLength: 8, Chromium: true},
+		})
+		cancel()
+		require.NoError(t, err, "token of %d bytes", size)
+		conn.CloseWithError(0, "")
+	}
+}
+
+// TestCorksDoNotAddUp checks that overlapping corks hold a packet only as long as one.
+func TestCorksDoNotAddUp(t *testing.T) {
+	defer requireNothingRunning(t)
+	config := testdata.GetTLSConfig()
+	config.NextProtos = []string{"x"}
+	ln, err := ListenAddr("127.0.0.1:0", config, nil)
+	require.NoError(t, err)
+	defer ln.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := DialAddr(ctx, ln.Addr().String(), &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"x"}}, &Config{Browser: &Browser{Chromium: true}})
+	require.NoError(t, err)
+	defer conn.CloseWithError(0, "")
+	accepted, err := ln.Accept(ctx)
+	require.NoError(t, err)
+
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	previous := conn.Cork()
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				previous()
+				return
+			case <-time.After(2 * time.Millisecond):
+				next := conn.Cork()
+				previous()
+				previous = next
+			}
+		}
+	}()
+	str, err := conn.OpenUniStream()
+	require.NoError(t, err)
+	start := time.Now()
+	_, err = str.Write([]byte("hello"))
+	require.NoError(t, err)
+	_, err = accepted.AcceptUniStream(ctx)
+	require.NoError(t, err)
+	elapsed := time.Since(start)
+	close(stop)
+	<-stopped
+	require.Less(t, elapsed, 200*time.Millisecond)
+}

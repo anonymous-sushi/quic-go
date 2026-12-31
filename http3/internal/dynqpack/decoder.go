@@ -12,7 +12,7 @@ import (
 // Decoder decodes field sections that may refer to the dynamic table.
 type Decoder struct {
 	maxCapacity uint64
-	maxString   uint64
+	maxSection  uint64
 	send        func([]byte) // writes to the decoder stream
 
 	mu      sync.Mutex
@@ -22,10 +22,11 @@ type Decoder struct {
 }
 
 // NewDecoder returns a decoder that lets the peer use a table of maxCapacity.
-// Strings are limited to maxString bytes, before Huffman decoding. Instructions for
-// the peer go to send, which must not block.
-func NewDecoder(maxCapacity, maxString uint64, send func([]byte)) *Decoder {
-	return &Decoder{maxCapacity: maxCapacity, maxString: maxString, send: send, changed: make(chan struct{})}
+// Strings are limited to maxSection bytes, before Huffman decoding, and Decode stops
+// after the field with which a section exceeds that size. Instructions for the peer go
+// to send, which must not block.
+func NewDecoder(maxCapacity, maxSection uint64, send func([]byte)) *Decoder {
+	return &Decoder{maxCapacity: maxCapacity, maxSection: maxSection, send: send, changed: make(chan struct{})}
 }
 
 // ReadInstructions processes the peer's encoder stream until it ends or is invalid.
@@ -72,7 +73,7 @@ func (d *Decoder) instruction(r reader, first byte) error {
 			name = f.Name
 		}
 	case first&0x40 != 0: // insert with literal name
-		if name, err = readString(r, first, 5, d.maxString); err != nil {
+		if name, err = readString(r, first, 5, d.maxSection); err != nil {
 			return err
 		}
 	case first&0x20 != 0: // set capacity
@@ -101,7 +102,7 @@ func (d *Decoder) instruction(r reader, first byte) error {
 	if first, err = r.ReadByte(); err != nil {
 		return unexpected(err)
 	}
-	if value, err = readString(r, first, 7, d.maxString); err != nil {
+	if value, err = readString(r, first, 7, d.maxSection); err != nil {
 		return err
 	}
 	return d.insert(name, value)
@@ -155,6 +156,9 @@ func (d *Decoder) Decode(ctx context.Context, stream uint64, block []byte) ([]fi
 			return nil, context.Cause(ctx)
 		}
 	}
+	if ctx.Err() != nil { // the peer must not get an acknowledgment after a cancellation
+		return nil, context.Cause(ctx)
+	}
 	base := required + delta
 	if first&0x80 != 0 {
 		if delta >= required {
@@ -185,6 +189,8 @@ func (d *Decoder) Decode(ctx context.Context, stream uint64, block []byte) ([]fi
 // Cancel tells the peer that a stream's remaining field sections will not be read.
 func (d *Decoder) Cancel(stream uint64) {
 	if d.maxCapacity > 0 {
+		d.mu.Lock()
+		defer d.mu.Unlock()
 		d.send(appendInteger(nil, 0x40, 6, stream))
 	}
 }
@@ -234,6 +240,7 @@ func (d *Decoder) fields(r *bytes.Reader, base, required uint64) ([]field, error
 		return staticTableEntries[index], nil
 	}
 	var fields []field
+	var total uint64
 	for {
 		first, err := r.ReadByte()
 		if err == io.EOF {
@@ -253,7 +260,7 @@ func (d *Decoder) fields(r *bytes.Reader, base, required uint64) ([]field, error
 				lookup = static
 			}
 		case first&0x20 != 0: // literal with literal name
-			if f.Name, err = readString(r, first, 3, d.maxString); err != nil {
+			if f.Name, err = readString(r, first, 3, d.maxSection); err != nil {
 				return nil, err
 			}
 		case first&0x10 != 0: // indexed, after the base
@@ -276,10 +283,13 @@ func (d *Decoder) fields(r *bytes.Reader, base, required uint64) ([]field, error
 			if first, err = r.ReadByte(); err != nil {
 				return nil, unexpected(err)
 			}
-			if f.Value, err = readString(r, first, 7, d.maxString); err != nil {
+			if f.Value, err = readString(r, first, 7, d.maxSection); err != nil {
 				return nil, err
 			}
 		}
 		fields = append(fields, f)
+		if total += size(f.Name, f.Value); total > d.maxSection {
+			return fields, nil // for the caller to refuse
+		}
 	}
 }

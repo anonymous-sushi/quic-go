@@ -198,6 +198,8 @@ type Conn struct {
 
 	earlyConnReadyChan chan struct{}
 	corks              atomic.Int32
+	corkDeadline       atomic.Int64  // when to send regardless; zero if unset
+	heldUntil          monotime.Time // used by the run loop while corked
 	uncorkHandshake    atomic.Pointer[func()]
 	sentFirstPacket    bool
 	droppedInitialKeys bool
@@ -739,10 +741,14 @@ runLoop:
 			break runLoop
 		}
 
-		if c.corks.Load() > 0 {
+		corkDeadline := c.corkDeadline.Load()
+		if until := monotime.Time(corkDeadline); c.corks.Load() > 0 && corkDeadline != 0 && now.Before(until) {
 			c.pacingDeadline = 0
+			c.heldUntil = until
 			continue // the last uncork schedules sending
 		}
+		c.heldUntil = 0
+		c.corkDeadline.CompareAndSwap(corkDeadline, 0)
 
 		c.blocked = blockModeNone // sending might set it back to true if we're congestion limited
 		if err := c.triggerSending(now); err != nil {
@@ -904,6 +910,14 @@ func (c *Conn) maybeResetTimer() {
 	// If the connection is hard-blocked, we can't even send acknowledgments,
 	// nor can we send PTO probe packets.
 	if c.blocked == blockModeHardBlocked {
+		c.timer.Reset(monotime.Until(deadline))
+		return
+	}
+
+	if !c.heldUntil.IsZero() { // ACKs and probes have to wait as well
+		if c.heldUntil.Before(deadline) {
+			deadline = c.heldUntil
+		}
 		c.timer.Reset(monotime.Until(deadline))
 		return
 	}
@@ -3163,21 +3177,16 @@ func (c *Conn) newFlowController(id protocol.StreamID) *streamFlowController {
 const maxCork = 5 * time.Millisecond
 
 // Cork holds packets back until the returned function is called, so that small writes
-// to several streams share a packet. It does so for a few milliseconds at most.
+// to several streams share a packet. It does so for a few milliseconds at most, which
+// further calls do not extend.
 func (c *Conn) Cork() (uncork func()) {
+	c.corkDeadline.CompareAndSwap(0, int64(monotime.Now().Add(maxCork)))
 	c.corks.Add(1)
-	var once sync.Once
-	release := func() {
-		once.Do(func() {
-			c.corks.Add(-1)
+	return sync.OnceFunc(func() {
+		if c.corks.Add(-1) == 0 {
 			c.scheduleSending()
-		})
-	}
-	timer := time.AfterFunc(maxCork, release)
-	return func() {
-		timer.Stop()
-		release()
-	}
+		}
+	})
 }
 
 // Start tells a connection that imitates Chromium that the application has written its
