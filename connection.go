@@ -201,6 +201,9 @@ type Conn struct {
 	corkDeadline       atomic.Int64  // when to send regardless; zero if unset
 	heldUntil          monotime.Time // used by the run loop while corked
 	uncorkHandshake    atomic.Pointer[func()]
+	packing            sync.Mutex // held by the run loop from checking for corks to having sent
+	flushMutex         sync.Mutex
+	afterFlush         []func()
 	sentFirstPacket    bool
 	droppedInitialKeys bool
 	handshakeComplete  bool
@@ -751,17 +754,26 @@ runLoop:
 			break runLoop
 		}
 
+		c.packing.Lock()
 		corkDeadline := c.corkDeadline.Load()
 		if until := monotime.Time(corkDeadline); c.corks.Load() > 0 && corkDeadline != 0 && now.Before(until) {
 			c.pacingDeadline = 0
+			c.packing.Unlock()
 			c.heldUntil = until
 			continue // the last uncork schedules sending
 		}
 		c.heldUntil = 0
 		c.corkDeadline.CompareAndSwap(corkDeadline, 0)
 
+		c.flushMutex.Lock()
+		waiting := c.afterFlush
+		c.afterFlush = nil
+		c.flushMutex.Unlock()
+
 		c.blocked = blockModeNone // sending might set it back to true if we're congestion limited
-		if err := c.triggerSending(now); err != nil {
+		err = c.triggerSending(now)
+		c.packing.Unlock()
+		if err != nil {
 			c.setCloseError(&closeError{err: err})
 			break runLoop
 		}
@@ -774,6 +786,7 @@ runLoop:
 		} else {
 			sendQueueAvailable = nil
 		}
+		c.flushed(waiting)
 	}
 
 	closeErr := c.closeErr.Load()
@@ -3228,13 +3241,46 @@ const maxCork = 5 * time.Millisecond
 // to several streams share a packet. It does so for a few milliseconds at most, which
 // further calls do not extend.
 func (c *Conn) Cork() (uncork func()) {
+	c.packing.Lock() // a packet being packed must not take only some of the writes
 	c.corkDeadline.CompareAndSwap(0, int64(monotime.Now().Add(maxCork)))
 	c.corks.Add(1)
-	return sync.OnceFunc(func() {
+	c.packing.Unlock()
+	release := sync.OnceFunc(func() {
 		if c.corks.Add(-1) == 0 {
 			c.scheduleSending()
 		}
 	})
+	timer := time.AfterFunc(maxCork, release) // otherwise it would hold up later corks
+	return func() {
+		timer.Stop()
+		release()
+	}
+}
+
+// AfterFlush calls f once everything written so far has been packed into packets, or
+// has to wait for the network. What is written later goes into other packets. f must
+// not block, and is not called if the connection ends first.
+func (c *Conn) AfterFlush(f func()) {
+	c.flushMutex.Lock()
+	c.afterFlush = append(c.afterFlush, f)
+	c.flushMutex.Unlock()
+	c.scheduleSending()
+}
+
+// flushed ends the wait of functions passed to AfterFlush before the last sending.
+func (c *Conn) flushed(waiting []func()) {
+	if len(waiting) == 0 {
+		return
+	}
+	if c.blocked == blockModeNone && (c.pacingDeadline.IsZero() || c.pacingDeadline.Equal(deadlineSendImmediately)) && c.framer.HasData() {
+		c.flushMutex.Lock() // the next round sends more
+		c.afterFlush = append(waiting, c.afterFlush...)
+		c.flushMutex.Unlock()
+		return
+	}
+	for _, f := range waiting {
+		f()
+	}
 }
 
 // Start tells a connection that imitates Chromium that the application has written its

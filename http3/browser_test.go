@@ -14,7 +14,10 @@ import (
 
 	"github.com/anonymous-sushi/quic-go"
 	"github.com/anonymous-sushi/quic-go/http3/internal/dynqpack"
+	"github.com/anonymous-sushi/quic-go/qlog"
+	"github.com/anonymous-sushi/quic-go/qlogwriter"
 	"github.com/anonymous-sushi/quic-go/quicvarint"
+	"github.com/anonymous-sushi/quic-go/testutils/events"
 	"github.com/quic-go/qpack"
 	tls "github.com/saucesteals/tlsx"
 )
@@ -416,4 +419,124 @@ func TestBrowserUnusedEncoderStream(t *testing.T) {
 		require.Equal(t, []quic.StreamID{2}, seen)
 		tr.CloseIdleConnections()
 	}
+}
+
+// tracedBrowser returns a transport and a function listing the STREAM frames, other than
+// those of unidirectional streams, and the control stream updates of each sent packet.
+func tracedBrowser(t *testing.T) (*Transport, func() [][]qlog.StreamFrame) {
+	t.Helper()
+	sent := &events.Recorder{}
+	tr := browserTransport()
+	tr.QUICConfig.Tracer = func(context.Context, bool, quic.ConnectionID) qlogwriter.Trace {
+		return &events.Trace{Recorder: sent}
+	}
+	return tr, func() [][]qlog.StreamFrame {
+		var out [][]qlog.StreamFrame
+		for _, e := range sent.Events(qlog.PacketSent{}) {
+			var frames []qlog.StreamFrame
+			for _, f := range e.(qlog.PacketSent).Frames {
+				if f, ok := f.Frame.(*qlog.StreamFrame); ok {
+					frames = append(frames, *f)
+				}
+			}
+			if frames != nil {
+				out = append(out, frames)
+			}
+		}
+		return out
+	}
+}
+
+// TestBrowserParallelRequests checks that each request gets a packet of its own.
+func TestBrowserParallelRequests(t *testing.T) {
+	conn := newUDPConnLocalhost(t)
+	started := make(chan struct{}, 100)
+	finished := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(finished) })
+	server := &Server{TLSConfig: getTLSConfig(), Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			started <- struct{}{}
+			<-finished
+		}
+	})}
+	go server.Serve(conn)
+	defer server.Close()
+	defer finish()
+	tr, sent := tracedBrowser(t)
+	defer tr.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	errs := make(chan error, 20)
+	get := func(path string) {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+strings.Replace(conn.LocalAddr().String(), "127.0.0.1", "localhost", 1)+path, nil)
+		req.Header.Set("Priority", "u=1, i")
+		_, err := tr.RoundTrip(req)
+		errs <- err
+	}
+	get("/")
+	require.NoError(t, <-errs)
+	time.Sleep(20 * time.Millisecond)
+	before := len(sent())
+	const requests = 12
+	for range requests {
+		go get("/parallel")
+	}
+	for range requests {
+		<-started
+	}
+	packets := sent()[before:]
+	require.Len(t, packets, requests, "%v", packets)
+	for i, frames := range packets {
+		require.Len(t, frames, 2)
+		require.Equal(t, quic.StreamID(2), frames[0].StreamID)
+		require.Equal(t, quic.StreamID(4+4*i), frames[1].StreamID)
+		require.True(t, frames[1].Fin)
+	}
+	finish()
+	for range requests {
+		require.NoError(t, <-errs)
+	}
+}
+
+// TestBrowserSlowUploadHoldsNothingUp checks that requests do not wait for a body.
+func TestBrowserSlowUploadHoldsNothingUp(t *testing.T) {
+	conn := newUDPConnLocalhost(t)
+	server := &Server{TLSConfig: getTLSConfig(), Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.Copy(io.Discard, r.Body) })}
+	go server.Serve(conn)
+	defer server.Close()
+	tr := browserTransport()
+	defer tr.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	url := "https://" + strings.Replace(conn.LocalAddr().String(), "127.0.0.1", "localhost", 1)
+	uploads := make(chan error, 2)
+	var bodies []*io.PipeWriter
+	for _, length := range []int64{3, -1} {
+		body, out := io.Pipe()
+		bodies = append(bodies, out)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
+		require.NoError(t, err)
+		req.ContentLength = length
+		go func() {
+			_, err := tr.RoundTrip(req)
+			uploads <- err
+		}()
+	}
+	time.Sleep(50 * time.Millisecond)
+	fastest := time.Hour
+	for range 20 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		require.NoError(t, err)
+		start := time.Now()
+		_, err = tr.RoundTrip(req)
+		require.NoError(t, err)
+		fastest = min(fastest, time.Since(start))
+	}
+	require.Less(t, fastest, 4*time.Millisecond)
+	for _, out := range bodies {
+		io.WriteString(out, "abc")
+		out.Close()
+	}
+	require.NoError(t, <-uploads)
+	require.NoError(t, <-uploads)
 }

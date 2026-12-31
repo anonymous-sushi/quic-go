@@ -304,6 +304,11 @@ func (c *ClientConn) roundTrip(req *http.Request) (*http.Response, error) {
 	c.rawConn.AddQlogProducer()
 	defer c.rawConn.RemoveQlogProducer()
 
+	written := func() {}
+	if b := c.rawConn.browser; b != nil && b.turn != nil {
+		written = b.takeTurn(req.Context(), c.conn)
+		defer written()
+	}
 	reqDone := make(chan struct{})
 	str, err := c.openRequestStream(req.Context(), reqDone)
 	if err != nil {
@@ -324,7 +329,7 @@ func (c *ClientConn) roundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}()
 
-	rsp, err := c.doRequest(req, str)
+	rsp, err := c.doRequest(req, str, written)
 	if err != nil { // if any error occurred
 		close(reqDone)
 		<-done
@@ -420,12 +425,17 @@ func (c *ClientConn) sendRequestBody(str *RequestStream, body io.ReadCloser, con
 	return err
 }
 
-func (c *ClientConn) doRequest(req *http.Request, str *RequestStream) (*http.Response, error) {
+// doRequest calls written as soon as another request may follow.
+func (c *ClientConn) doRequest(req *http.Request, str *RequestStream, written func()) (*http.Response, error) {
 	trace := httptrace.ContextClientTrace(req.Context())
 	var sendingReqFailed bool
 	uncork := func() {}
 	if c.rawConn.browser != nil {
-		uncork = c.conn.Cork()
+		release := c.conn.Cork()
+		uncork = func() {
+			release()
+			written()
+		}
 		defer uncork()
 		if req.Body != nil && req.Body != http.NoBody && req.ContentLength > 0 && len(req.Trailer) == 0 {
 			return c.doBrowserUpload(req, str, uncork)
@@ -538,6 +548,7 @@ func (c *ClientConn) upload(req *http.Request, str *RequestStream, uncork func()
 		if _, err := str.str.writeUnframed(head); err != nil {
 			return err
 		}
+		uncork()
 		head = nil
 		next = <-first
 	}

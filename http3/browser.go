@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/anonymous-sushi/quic-go"
 	"github.com/anonymous-sushi/quic-go/http3/internal/dynqpack"
@@ -60,6 +61,8 @@ type browserConn struct {
 
 	control, encoderStream, decoderStream *uniStream
 
+	turn chan struct{} // full while a request is being written
+
 	mu         sync.Mutex
 	remembered *qpackLimits // from an earlier connection, for 0-RTT
 	remember   func(qpackLimits)
@@ -68,7 +71,7 @@ type browserConn struct {
 // newBrowserConn opens the unidirectional streams, in Chromium's order, and sends
 // the settings.
 func newBrowserConn(conn *quic.Conn, config *Browser, maxFieldSectionSize int) (*browserConn, error) {
-	b := &browserConn{Browser: config, encoder: dynqpack.NewEncoder()}
+	b := &browserConn{Browser: config, encoder: dynqpack.NewEncoder(), turn: make(chan struct{}, 1)}
 	for _, s := range []struct {
 		stream **uniStream
 		typ    byte
@@ -165,6 +168,30 @@ func (b *browserConn) writeRequest(w io.Writer, id quic.StreamID, fields []qpack
 	frame := (&headersFrame{Length: uint64(len(block))}).Append(nil)
 	_, err := w.Write(append(frame, block...))
 	return err
+}
+
+// takeTurn waits until the previous request is in packets of its own, so that requests
+// leave one by one, in the order of their streams. The returned function, which must be
+// called once this one has been written, does not wait. Nothing waits here for long.
+func (b *browserConn) takeTurn(ctx context.Context, conn *quic.Conn) (written func()) {
+	const longest, longestQueue = 5 * time.Millisecond, 50 * time.Millisecond
+	queueTimer := time.NewTimer(longestQueue)
+	defer queueTimer.Stop()
+	select {
+	case b.turn <- struct{}{}:
+	case <-queueTimer.C:
+		return func() {}
+	case <-ctx.Done():
+		return func() {}
+	}
+	end := sync.OnceFunc(func() { <-b.turn })
+	timer := time.AfterFunc(longest, end)
+	return sync.OnceFunc(func() {
+		conn.AfterFlush(func() {
+			timer.Stop()
+			end()
+		})
+	})
 }
 
 // decode returns the fields of a section as a [qpack.DecodeFunc]. It waits until
