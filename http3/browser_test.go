@@ -357,3 +357,63 @@ func TestBrowserDoesNotWait(t *testing.T) {
 		require.Less(t, fastest, 4*time.Millisecond, name)
 	}
 }
+
+// TestBrowserUnusedEncoderStream checks that a server that announces no dynamic table
+// gets no encoder stream, not even when its settings are remembered for 0-RTT.
+func TestBrowserUnusedEncoderStream(t *testing.T) {
+	config := getTLSConfig()
+	config.NextProtos = []string{NextProtoH3}
+	ln, err := quic.ListenEarly(newUDPConnLocalhost(t), config, &quic.Config{Allow0RTT: true, EnableDatagrams: true})
+	require.NoError(t, err)
+	defer ln.Close()
+	url := "https://" + strings.Replace(ln.Addr().String(), "127.0.0.1", "localhost", 1)
+	tr := browserTransport()
+	defer tr.Close()
+	tr.TLSClientConfig.ClientSessionCache = tls.NewLRUClientSessionCache(10)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, resumed := range []bool{false, true} {
+		done := make(chan error, 1)
+		get := func() {
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+			req.Header.Set("X-Custom", "worth an entry in the dynamic table")
+			_, err := tr.RoundTrip(req)
+			done <- err
+		}
+		go get()
+		conn, err := ln.Accept(ctx)
+		require.NoError(t, err)
+		control, err := conn.OpenUniStream()
+		require.NoError(t, err)
+		_, err = control.Write([]byte{0, 4, 0})
+		require.NoError(t, err)
+		for i := range 2 {
+			if i > 0 {
+				go get() // now with the settings
+			}
+			str, err := conn.AcceptStream(ctx)
+			require.NoError(t, err)
+			_, err = str.Write([]byte{1, 3, 0, 0, 0xd9}) // :status 200
+			require.NoError(t, err)
+			require.NoError(t, str.Close())
+			require.NoError(t, <-done)
+		}
+		require.Equal(t, resumed, conn.ConnectionState().Used0RTT)
+		var seen []quic.StreamID
+		for {
+			short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+			str, err := conn.AcceptUniStream(short)
+			cancel()
+			if err != nil {
+				break
+			}
+			b := make([]byte, 1)
+			str.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+			if n, _ := str.Read(b); n > 0 {
+				seen = append(seen, str.StreamID())
+			}
+		}
+		require.Equal(t, []quic.StreamID{2}, seen)
+		tr.CloseIdleConnections()
+	}
+}

@@ -48,7 +48,8 @@ func (b *Browser) setting(id uint64) uint64 {
 	return 0
 }
 
-// qpackLimits are the limits a peer puts on our QPACK encoder.
+// qpackLimits are the limits a peer puts on our QPACK encoder. If its settings leave
+// them out they are zero, and the encoder stream stays unused, as in Chromium.
 type qpackLimits struct{ capacity, blocked uint64 }
 
 // browserConn is the state of a connection that imitates a browser.
