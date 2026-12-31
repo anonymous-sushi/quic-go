@@ -2490,6 +2490,12 @@ func (c *Conn) handleCloseError(closeErr *closeError) {
 		return
 	}
 	if closeErr.immediate {
+		if e == qerr.ErrIdleTimeout && c.chromium() && !c.handshakeComplete && c.sentFirstPacket {
+			idle := monotime.Since(c.idleTimeoutStartTime())
+			if _, err := c.sendConnectionClose(idleClose(idle, c.config.HandshakeIdleTimeout, len(c.undecryptablePackets))); err != nil {
+				c.logger.Debugf("Error sending CONNECTION_CLOSE: %s", err)
+			}
+		}
 		c.connIDGenerator.RemoveAll()
 		return
 	}

@@ -1118,8 +1118,11 @@ func (h *sentPacketHandler) OnLossDetectionTimeout(now monotime.Time) error {
 		h.qlogger.RecordEvent(qlog.PTOCountUpdated{PTOCount: h.ptoCount})
 	}
 	h.numProbesToSend += 2
-	if h.chromium && encLevel != protocol.Encryption1RTT {
-		h.skipPacketNumber()
+	if h.chromium {
+		h.numProbesToSend--
+		if encLevel != protocol.Encryption1RTT {
+			h.skipPacketNumber()
+		}
 	}
 	//nolint:exhaustive // We never arm a PTO timer for 0-RTT packets.
 	switch encLevel {

@@ -270,7 +270,11 @@ func (t *Transport) dial(ctx context.Context, addr net.Addr, host string, tlsCon
 	if err := validateConfig(conf); err != nil {
 		return nil, err
 	}
+	chromiumTimeout := conf != nil && conf.Browser.chromium() && conf.HandshakeIdleTimeout == 0
 	conf = populateConfig(conf)
+	if chromiumTimeout {
+		conf.HandshakeIdleTimeout = browserHandshakeIdleTimeout
+	}
 	tlsConf = tlsConf.Clone()
 	setTLSConfigServerName(tlsConf, addr, host)
 	return t.doDial(ctx,

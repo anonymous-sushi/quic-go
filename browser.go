@@ -1,6 +1,7 @@
 package quic
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"time"
 
@@ -28,6 +29,18 @@ type Browser struct {
 
 // browserKeepAlive is how long Chromium waits for a response before it sends a PING.
 const browserKeepAlive = 15 * time.Second
+
+// browserHandshakeIdleTimeout is how long Chromium waits for a server that is silent
+// during the handshake, unless [Config].HandshakeIdleTimeout is set.
+const browserHandshakeIdleTimeout = 4 * time.Second
+
+// idleClose is what Chromium sends when it gives up on a handshake.
+func idleClose(idle, timeout time.Duration, undecryptable int) *TransportError {
+	return &TransportError{ErrorMessage: fmt.Sprintf(
+		"25:No recent network activity after %dus. Timeout:%ds num_undecryptable_packets: %d {}",
+		idle.Microseconds(), int(timeout.Seconds()), undecryptable,
+	)}
+}
 
 func (b *Browser) chromium() bool { return b != nil && b.Chromium }
 

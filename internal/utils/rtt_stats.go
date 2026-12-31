@@ -27,6 +27,8 @@ type RTTStats struct {
 	meanDeviation atomic.Int64 // nanoseconds
 
 	maxAckDelay atomic.Int64 // nanoseconds
+
+	initialPTO time.Duration // the default if zero
 }
 
 func NewRTTStats() *RTTStats {
@@ -68,6 +70,9 @@ func (r *RTTStats) MaxAckDelay() time.Duration {
 // PTO gets the probe timeout duration.
 func (r *RTTStats) PTO(includeMaxAckDelay bool) time.Duration {
 	if !r.hasMeasurement {
+		if r.initialPTO != 0 {
+			return r.initialPTO
+		}
 		return 2 * DefaultInitialRTT
 	}
 	pto := r.SmoothedRTT() + max(4*r.MeanDeviation(), protocol.TimerGranularity)
@@ -119,6 +124,9 @@ func (r *RTTStats) HasMeasurement() bool {
 	return r.hasMeasurement
 }
 
+// SetInitialPTO sets the probe timeout used before an RTT sample is taken.
+func (r *RTTStats) SetInitialPTO(d time.Duration) { r.initialPTO = d }
+
 // SetMaxAckDelay sets the max_ack_delay
 func (r *RTTStats) SetMaxAckDelay(mad time.Duration) {
 	r.maxAckDelay.Store(int64(mad))
@@ -150,6 +158,7 @@ func (r *RTTStats) ResetForPathMigration() {
 func (r *RTTStats) Clone() *RTTStats {
 	out := &RTTStats{}
 	out.hasMeasurement = r.hasMeasurement
+	out.initialPTO = r.initialPTO
 	out.minRTT.Store(r.minRTT.Load())
 	out.latestRTT.Store(r.latestRTT.Load())
 	out.smoothedRTT.Store(r.smoothedRTT.Load())

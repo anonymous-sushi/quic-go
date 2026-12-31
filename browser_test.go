@@ -360,3 +360,44 @@ func TestBrowserPacketNumbers(t *testing.T) {
 		require.Equal(t, next+1, sent.Events(qlog.PacketSent{})[0].(qlog.PacketSent).Header.PacketNumber)
 	})
 }
+
+// TestBrowserUnanswered checks the timing of a handshake that gets no answer.
+func TestBrowserUnanswered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := &simnet.Simnet{Router: &simnet.PerfectRouter{}}
+		defer n.Close()
+		clientConn := n.NewEndpoint(&net.UDPAddr{IP: net.IPv4(1, 0, 0, 1), Port: 9001}, simnet.NodeBiDiLinkSettings{})
+		defer clientConn.Close()
+		silent := n.NewEndpoint(&net.UDPAddr{IP: net.IPv4(1, 0, 0, 2), Port: 9002}, simnet.NodeBiDiLinkSettings{})
+		defer silent.Close()
+		sent := &events.Recorder{}
+		start := time.Now()
+		_, err := Dial(t.Context(), clientConn, silent.LocalAddr(), &tls.Config{ServerName: "site.example", NextProtos: []string{"h3"}}, &Config{
+			InitialPacketSize: 1250,
+			Browser:           &Browser{DestinationConnectionIDLength: 8, Chromium: true},
+			Tracer: func(context.Context, bool, ConnectionID) qlogwriter.Trace {
+				return &events.Trace{Recorder: sent}
+			},
+		})
+		require.ErrorIs(t, err, &IdleTimeoutError{})
+		require.Equal(t, 4*time.Second, time.Since(start))
+
+		var at []int64
+		var numbers []protocol.PacketNumber
+		var last qlog.PacketSent
+		for _, e := range sent.EventsWithTime(qlog.PacketSent{}) {
+			last = e.Event.(qlog.PacketSent)
+			at = append(at, e.Time.Sub(start).Milliseconds())
+			numbers = append(numbers, last.Header.PacketNumber)
+			require.Equal(t, qlog.PacketTypeInitial, last.Header.PacketType)
+			require.Equal(t, 1250, last.Raw.Length)
+		}
+		require.Equal(t, []int64{0, 0, 300, 900, 2100, 4000}, at)
+		require.Equal(t, []protocol.PacketNumber{1, 2, 4, 6, 8, 9}, numbers)
+		frame := last.Frames[len(last.Frames)-1].Frame.(*qlog.ConnectionCloseFrame)
+		require.False(t, frame.IsApplicationError)
+		require.Zero(t, frame.ErrorCode)
+		require.Equal(t, "25:No recent network activity after 4000000us. Timeout:4s num_undecryptable_packets: 0 {}", frame.ReasonPhrase)
+		require.Equal(t, 6, silent.Stats().PacketsRcvd)
+	})
+}
