@@ -344,6 +344,40 @@ func (t *Transport) Connect(ctx context.Context, host string, confirmed bool) er
 	}
 }
 
+// lost reports whether the connection has ended, which only its next use would reveal.
+func (r *roundTripperWithCount) lost() bool {
+	select {
+	case <-r.dialing:
+		return r.conn != nil && r.conn.Context().Err() != nil
+	default:
+		return false
+	}
+}
+
+// Confirmed reports whether there is a connection to host with a finished handshake.
+func (t *Transport) Confirmed(host string) bool {
+	t.mutex.Lock()
+	cl := t.clients[authorityAddr(host)]
+	t.mutex.Unlock()
+	if cl == nil {
+		return false
+	}
+	select {
+	case <-cl.dialing:
+	default:
+		return false
+	}
+	if cl.dialErr != nil || cl.lost() {
+		return false
+	}
+	select {
+	case <-cl.conn.HandshakeComplete():
+		return true
+	default:
+		return false
+	}
+}
+
 func canRetryRequest(err error, req *http.Request) (*http.Request, error) {
 	// error occurred while opening the stream, we can be sure that the request wasn't sent out
 	if _, ok := errors.AsType[*errConnUnusable](err); ok {
@@ -391,6 +425,10 @@ func (t *Transport) getClient(ctx context.Context, hostname string, onlyCached b
 	}
 
 	cl, ok := t.clients[hostname]
+	if ok && t.Browser != nil && cl.lost() {
+		delete(t.clients, hostname)
+		ok = false
+	}
 	if !ok {
 		if onlyCached {
 			return nil, false, ErrNoCachedConn
