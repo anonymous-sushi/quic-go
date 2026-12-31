@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/internal/utils"
-	"github.com/anonymous-sushi/quicx/quicvarint"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/utils"
+	"github.com/anonymous-sushi/quic-go/quicvarint"
 )
 
 // ErrInvalidReservedBits is returned when the reserved bits are incorrect.

@@ -3,7 +3,7 @@ package udp
 import (
 	"sync"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
 )
 
 type PacketBuffer struct {

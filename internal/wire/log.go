@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/internal/utils"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/utils"
 )
 
 // LogFrame logs a frame, either sent or received

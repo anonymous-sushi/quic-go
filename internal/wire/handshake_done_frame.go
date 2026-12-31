@@ -1,7 +1,7 @@
 package wire
 
 import (
-	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
 )
 
 // A HandshakeDoneFrame is a HANDSHAKE_DONE frame

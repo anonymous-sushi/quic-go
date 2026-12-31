@@ -11,9 +11,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/internal/qerr"
-	"github.com/anonymous-sushi/quicx/quicvarint"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/qerr"
+	"github.com/anonymous-sushi/quic-go/quicvarint"
 )
 
 // AdditionalTransportParametersClient are additional transport parameters that will be added

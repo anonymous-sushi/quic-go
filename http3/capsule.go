@@ -4,7 +4,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/anonymous-sushi/quicx/quicvarint"
+	"github.com/anonymous-sushi/quic-go/quicvarint"
 )
 
 // CapsuleType is the type of the capsule

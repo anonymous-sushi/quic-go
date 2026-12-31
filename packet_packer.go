@@ -7,15 +7,15 @@ import (
 	"fmt"
 	"math/rand/v2"
 
-	"github.com/anonymous-sushi/quicx/internal/ackhandler"
-	"github.com/anonymous-sushi/quicx/internal/handshake"
-	"github.com/anonymous-sushi/quicx/internal/monotime"
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/internal/qerr"
-	"github.com/anonymous-sushi/quicx/internal/udp"
-	"github.com/anonymous-sushi/quicx/internal/wire"
-	"github.com/anonymous-sushi/quicx/qlog"
-	"github.com/anonymous-sushi/quicx/qlogwriter"
+	"github.com/anonymous-sushi/quic-go/internal/ackhandler"
+	"github.com/anonymous-sushi/quic-go/internal/handshake"
+	"github.com/anonymous-sushi/quic-go/internal/monotime"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/qerr"
+	"github.com/anonymous-sushi/quic-go/internal/udp"
+	"github.com/anonymous-sushi/quic-go/internal/wire"
+	"github.com/anonymous-sushi/quic-go/qlog"
+	"github.com/anonymous-sushi/quic-go/qlogwriter"
 )
 
 var errNothingToPack = errors.New("nothing to pack")

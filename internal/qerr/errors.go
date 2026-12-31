@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"net"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
 )
 
 var (

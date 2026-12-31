@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/quicvarint"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/quicvarint"
 	"github.com/stretchr/testify/require"
 )
 

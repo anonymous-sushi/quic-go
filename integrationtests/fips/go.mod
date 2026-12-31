@@ -1,9 +1,9 @@
-module github.com/anonymous-sushi/quicx/integrationtests/fips
+module github.com/anonymous-sushi/quic-go/integrationtests/fips
 
 go 1.26.0
 
 // The version doesn't matter here, as we're replacing it with the currently checked out code anyway.
-require github.com/anonymous-sushi/quicx v0.60.0
+require github.com/anonymous-sushi/quic-go v0.60.0
 
 require github.com/stretchr/testify v1.12.1
 
@@ -14,4 +14,4 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 )
 
-replace github.com/anonymous-sushi/quicx => ../../
+replace github.com/anonymous-sushi/quic-go => ../../

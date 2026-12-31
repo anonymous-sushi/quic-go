@@ -1,4 +1,4 @@
-# quicx
+# quic-go for mimic
 
 A fork of [quic-go](https://github.com/quic-go/quic-go) v0.67.0 for [mimic](https://github.com/saucesteals/mimic).
 It runs on [tlsx](https://github.com/saucesteals/tlsx) instead of `crypto/tls`, and `quic.Config.Browser` and

@@ -4,8 +4,8 @@ import (
 	"errors"
 	"io"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/quicvarint"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/quicvarint"
 )
 
 // A StreamFrame of QUIC

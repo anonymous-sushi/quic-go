@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/qlogwriter/jsontext"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/qlogwriter/jsontext"
 
 	"github.com/stretchr/testify/require"
 )

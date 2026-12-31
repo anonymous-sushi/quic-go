@@ -6,7 +6,7 @@ import (
 	tls "github.com/saucesteals/tlsx"
 	"net"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
 )
 
 // make it possible to mock connection ID for initial generation in the tests

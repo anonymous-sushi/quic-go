@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/anonymous-sushi/quicx"
-	"github.com/anonymous-sushi/quicx/http3/qlog"
-	"github.com/anonymous-sushi/quicx/testutils/events"
+	"github.com/anonymous-sushi/quic-go"
+	"github.com/anonymous-sushi/quic-go/http3/qlog"
+	"github.com/anonymous-sushi/quic-go/testutils/events"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

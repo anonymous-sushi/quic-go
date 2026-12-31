@@ -8,9 +8,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/anonymous-sushi/quicx"
-	"github.com/anonymous-sushi/quicx/qlogwriter"
-	"github.com/anonymous-sushi/quicx/qlogwriter/jsontext"
+	"github.com/anonymous-sushi/quic-go"
+	"github.com/anonymous-sushi/quic-go/qlogwriter"
+	"github.com/anonymous-sushi/quic-go/qlogwriter/jsontext"
 
 	"github.com/stretchr/testify/require"
 )

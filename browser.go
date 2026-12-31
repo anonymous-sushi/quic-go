@@ -3,9 +3,9 @@ package quic
 import (
 	"math/rand/v2"
 
-	"github.com/anonymous-sushi/quicx/internal/ackhandler"
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/internal/wire"
+	"github.com/anonymous-sushi/quic-go/internal/ackhandler"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/wire"
 )
 
 // Browser describes what a client connection does differently from quic-go to

@@ -1,6 +1,6 @@
 package protocol
 
-import "github.com/anonymous-sushi/quicx/quicvarint"
+import "github.com/anonymous-sushi/quic-go/quicvarint"
 
 // StreamType encodes if this is a unidirectional or bidirectional stream
 type StreamType uint8

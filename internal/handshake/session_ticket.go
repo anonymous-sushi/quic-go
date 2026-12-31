@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/internal/wire"
-	"github.com/anonymous-sushi/quicx/quicvarint"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/wire"
+	"github.com/anonymous-sushi/quic-go/quicvarint"
 )
 
 const sessionTicketRevision = 6

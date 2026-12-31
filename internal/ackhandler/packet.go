@@ -3,8 +3,8 @@ package ackhandler
 import (
 	"sync"
 
-	"github.com/anonymous-sushi/quicx/internal/monotime"
-	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/monotime"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
 )
 
 type packetWithPacketNumber struct {

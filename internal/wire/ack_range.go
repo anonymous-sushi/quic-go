@@ -1,6 +1,6 @@
 package wire
 
-import "github.com/anonymous-sushi/quicx/internal/protocol"
+import "github.com/anonymous-sushi/quic-go/internal/protocol"
 
 // AckRange is an ACK range
 type AckRange struct {

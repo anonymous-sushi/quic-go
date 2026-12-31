@@ -4,7 +4,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
 )
 
 const (

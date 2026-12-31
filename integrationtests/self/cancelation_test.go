@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anonymous-sushi/quicx"
-	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quic-go"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

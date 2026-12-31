@@ -3,13 +3,13 @@ package quic
 import (
 	"sync"
 
-	"github.com/anonymous-sushi/quicx/internal/ackhandler"
-	"github.com/anonymous-sushi/quicx/internal/monotime"
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/internal/utils/minheap"
-	"github.com/anonymous-sushi/quicx/internal/utils/ringbuffer"
-	"github.com/anonymous-sushi/quicx/internal/wire"
-	"github.com/anonymous-sushi/quicx/quicvarint"
+	"github.com/anonymous-sushi/quic-go/internal/ackhandler"
+	"github.com/anonymous-sushi/quic-go/internal/monotime"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/utils/minheap"
+	"github.com/anonymous-sushi/quic-go/internal/utils/ringbuffer"
+	"github.com/anonymous-sushi/quic-go/internal/wire"
+	"github.com/anonymous-sushi/quic-go/quicvarint"
 )
 
 const maxPathResponses = 256

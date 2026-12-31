@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anonymous-sushi/quicx"
-	"github.com/anonymous-sushi/quicx/internal/handshake"
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/qlog"
-	"github.com/anonymous-sushi/quicx/qlogwriter"
-	"github.com/anonymous-sushi/quicx/testutils/events"
+	"github.com/anonymous-sushi/quic-go"
+	"github.com/anonymous-sushi/quic-go/internal/handshake"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/qlog"
+	"github.com/anonymous-sushi/quic-go/qlogwriter"
+	"github.com/anonymous-sushi/quic-go/testutils/events"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

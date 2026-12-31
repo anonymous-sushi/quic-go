@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/anonymous-sushi/quicx/internal/monotime"
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/internal/qerr"
-	"github.com/anonymous-sushi/quicx/internal/utils"
+	"github.com/anonymous-sushi/quic-go/internal/monotime"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/qerr"
+	"github.com/anonymous-sushi/quic-go/internal/utils"
 )
 
 type connectionFlowController struct {

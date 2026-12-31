@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/anonymous-sushi/quicx/internal/utils"
+	"github.com/anonymous-sushi/quic-go/internal/utils"
 )
 
 func newConn(c OOBCapablePacketConn, supportsDF bool) (*basicConn, error) {

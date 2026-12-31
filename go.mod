@@ -1,10 +1,11 @@
-module github.com/anonymous-sushi/quicx
+module github.com/anonymous-sushi/quic-go
 
 go 1.27.5
 
 require (
 	github.com/quic-go/go-ossfuzz-seeds v0.1.0
 	github.com/quic-go/qpack v0.6.0
+	github.com/saucesteals/tlsx v0.1.1
 	github.com/stretchr/testify v1.12.1
 	go.uber.org/mock v0.5.2
 	golang.org/x/crypto v0.62.0
@@ -15,7 +16,6 @@ require (
 
 require (
 	github.com/jordanlewis/gcassert v0.0.0-20250430164644-389ef753e22e // indirect
-	github.com/saucesteals/tlsx v0.1.1 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
@@ -26,5 +26,3 @@ tool (
 	github.com/jordanlewis/gcassert/cmd/gcassert
 	go.uber.org/mock/mockgen
 )
-
-replace github.com/saucesteals/tlsx => /root/tlsx

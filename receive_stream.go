@@ -6,11 +6,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/anonymous-sushi/quicx/internal/ackhandler"
-	"github.com/anonymous-sushi/quicx/internal/monotime"
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/internal/qerr"
-	"github.com/anonymous-sushi/quicx/internal/wire"
+	"github.com/anonymous-sushi/quic-go/internal/ackhandler"
+	"github.com/anonymous-sushi/quic-go/internal/monotime"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/qerr"
+	"github.com/anonymous-sushi/quic-go/internal/wire"
 )
 
 // A ReceiveStream is a unidirectional Receive Stream.

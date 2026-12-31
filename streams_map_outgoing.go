@@ -6,8 +6,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/internal/qerr"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/qerr"
 )
 
 type outgoingStream interface {

@@ -15,11 +15,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/anonymous-sushi/quicx"
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/qlog"
-	"github.com/anonymous-sushi/quicx/testutils/events"
-	"github.com/anonymous-sushi/quicx/testutils/simnet"
+	"github.com/anonymous-sushi/quic-go"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/qlog"
+	"github.com/anonymous-sushi/quic-go/testutils/events"
+	"github.com/anonymous-sushi/quic-go/testutils/simnet"
 
 	"github.com/stretchr/testify/require"
 )

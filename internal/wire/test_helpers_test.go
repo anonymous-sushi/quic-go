@@ -6,9 +6,9 @@ import (
 	"log"
 	"testing"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/internal/utils"
-	"github.com/anonymous-sushi/quicx/quicvarint"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/utils"
+	"github.com/anonymous-sushi/quic-go/quicvarint"
 )
 
 func encodeVarInt(i uint64) []byte {

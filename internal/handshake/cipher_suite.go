@@ -8,7 +8,7 @@ import (
 	"fmt"
 	tls "github.com/saucesteals/tlsx"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
 
 	"golang.org/x/crypto/chacha20poly1305"
 )

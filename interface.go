@@ -8,10 +8,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/anonymous-sushi/quicx/internal/congestion"
-	"github.com/anonymous-sushi/quicx/internal/handshake"
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/qlogwriter"
+	"github.com/anonymous-sushi/quic-go/internal/congestion"
+	"github.com/anonymous-sushi/quic-go/internal/handshake"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/qlogwriter"
 )
 
 // The StreamID is the ID of a QUIC stream.

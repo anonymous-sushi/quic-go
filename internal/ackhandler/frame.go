@@ -1,7 +1,7 @@
 package ackhandler
 
 import (
-	"github.com/anonymous-sushi/quicx/internal/wire"
+	"github.com/anonymous-sushi/quic-go/internal/wire"
 )
 
 // FrameHandler handles the acknowledgement and the loss of a frame.

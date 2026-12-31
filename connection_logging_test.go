@@ -5,8 +5,8 @@ import (
 	"net/netip"
 	"testing"
 
-	"github.com/anonymous-sushi/quicx/internal/wire"
-	"github.com/anonymous-sushi/quicx/qlog"
+	"github.com/anonymous-sushi/quic-go/internal/wire"
+	"github.com/anonymous-sushi/quic-go/qlog"
 
 	"github.com/stretchr/testify/require"
 )

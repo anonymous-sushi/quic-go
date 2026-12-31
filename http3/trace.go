@@ -7,7 +7,7 @@ import (
 	"net/textproto"
 	"time"
 
-	"github.com/anonymous-sushi/quicx"
+	"github.com/anonymous-sushi/quic-go"
 )
 
 func traceGetConn(trace *httptrace.ClientTrace, hostPort string) {

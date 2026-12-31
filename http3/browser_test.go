@@ -11,9 +11,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/anonymous-sushi/quicx"
-	"github.com/anonymous-sushi/quicx/http3/internal/dynqpack"
-	"github.com/anonymous-sushi/quicx/quicvarint"
+	"github.com/anonymous-sushi/quic-go"
+	"github.com/anonymous-sushi/quic-go/http3/internal/dynqpack"
+	"github.com/anonymous-sushi/quic-go/quicvarint"
 	"github.com/quic-go/qpack"
 	tls "github.com/saucesteals/tlsx"
 )

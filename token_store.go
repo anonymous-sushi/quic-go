@@ -3,7 +3,7 @@ package quic
 import (
 	"sync"
 
-	list "github.com/anonymous-sushi/quicx/internal/utils/linkedlist"
+	list "github.com/anonymous-sushi/quic-go/internal/utils/linkedlist"
 )
 
 type singleOriginTokenStore struct {

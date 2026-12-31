@@ -5,7 +5,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/anonymous-sushi/quicx/quicvarint"
+	"github.com/anonymous-sushi/quic-go/quicvarint"
 
 	"github.com/stretchr/testify/require"
 )

@@ -5,7 +5,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
 
 	"github.com/stretchr/testify/require"
 )

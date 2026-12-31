@@ -1,6 +1,6 @@
 package ackhandler
 
-import "github.com/anonymous-sushi/quicx/internal/wire"
+import "github.com/anonymous-sushi/quic-go/internal/wire"
 
 // IsFrameTypeAckEliciting returns true if the frame is ack-eliciting.
 func IsFrameTypeAckEliciting(t wire.FrameType) bool {

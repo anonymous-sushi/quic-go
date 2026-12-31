@@ -3,7 +3,7 @@ package ackhandler
 import (
 	"testing"
 
-	"github.com/anonymous-sushi/quicx/internal/wire"
+	"github.com/anonymous-sushi/quic-go/internal/wire"
 	"github.com/stretchr/testify/require"
 )
 

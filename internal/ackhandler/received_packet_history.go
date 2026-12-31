@@ -4,7 +4,7 @@ import (
 	"iter"
 	"slices"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
 )
 
 // interval is an interval from one PacketNumber to the other

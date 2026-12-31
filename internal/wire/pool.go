@@ -3,7 +3,7 @@ package wire
 import (
 	"sync"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
 )
 
 // MinStreamFrameBufferSize is the minimum data length of a received STREAM frame, or of

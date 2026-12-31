@@ -1,8 +1,8 @@
 package wire
 
 import (
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/quicvarint"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/quicvarint"
 )
 
 // A MaxDataFrame carries flow control information for the connection

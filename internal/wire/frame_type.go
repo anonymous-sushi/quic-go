@@ -1,6 +1,6 @@
 package wire
 
-import "github.com/anonymous-sushi/quicx/internal/protocol"
+import "github.com/anonymous-sushi/quic-go/internal/protocol"
 
 type FrameType uint64
 

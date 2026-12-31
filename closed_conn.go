@@ -5,8 +5,8 @@ import (
 	"net"
 	"sync/atomic"
 
-	"github.com/anonymous-sushi/quicx/internal/udp"
-	"github.com/anonymous-sushi/quicx/internal/utils"
+	"github.com/anonymous-sushi/quic-go/internal/udp"
+	"github.com/anonymous-sushi/quic-go/internal/utils"
 )
 
 // A closedLocalConn is a connection that we closed locally.

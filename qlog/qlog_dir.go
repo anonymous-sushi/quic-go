@@ -8,8 +8,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/anonymous-sushi/quicx/internal/utils"
-	"github.com/anonymous-sushi/quicx/qlogwriter"
+	"github.com/anonymous-sushi/quic-go/internal/utils"
+	"github.com/anonymous-sushi/quic-go/qlogwriter"
 )
 
 // EventSchema is the qlog event schema for QUIC

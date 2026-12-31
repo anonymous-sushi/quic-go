@@ -8,8 +8,8 @@ import (
 	mrand "math/rand/v2"
 	"testing"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/internal/utils"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/utils"
 
 	ossfuzzseeds "github.com/quic-go/go-ossfuzz-seeds"
 

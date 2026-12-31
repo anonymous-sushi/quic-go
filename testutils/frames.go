@@ -1,6 +1,6 @@
 package testutils
 
-import "github.com/anonymous-sushi/quicx/internal/wire"
+import "github.com/anonymous-sushi/quic-go/internal/wire"
 
 type (
 	Frame                   = wire.Frame

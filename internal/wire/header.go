@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/quicvarint"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/quicvarint"
 )
 
 // ParseConnectionID parses the destination connection ID of a packet.

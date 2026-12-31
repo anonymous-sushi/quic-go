@@ -3,8 +3,8 @@ package quic
 import (
 	"net"
 
-	"github.com/anonymous-sushi/quicx/internal/protocol"
-	"github.com/anonymous-sushi/quicx/internal/udp"
+	"github.com/anonymous-sushi/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quic-go/internal/udp"
 )
 
 type sender interface {

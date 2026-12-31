@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
-	"github.com/anonymous-sushi/quicx"
-	quicqlog "github.com/anonymous-sushi/quicx/qlog"
-	"github.com/anonymous-sushi/quicx/qlogwriter"
-	"github.com/anonymous-sushi/quicx/testutils/events"
+	"github.com/anonymous-sushi/quic-go"
+	quicqlog "github.com/anonymous-sushi/quic-go/qlog"
+	"github.com/anonymous-sushi/quic-go/qlogwriter"
+	"github.com/anonymous-sushi/quic-go/testutils/events"
 
 	"github.com/stretchr/testify/require"
 )
