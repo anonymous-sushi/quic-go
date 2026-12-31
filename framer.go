@@ -192,6 +192,14 @@ func (f *framer) QueueMaxData() {
 	f.maxDataQueued = true
 }
 
+// currentMaxData returns a MAX_DATA frame that may repeat the last limit.
+func (f *framer) currentMaxData() ackhandler.Frame {
+	return ackhandler.Frame{
+		Frame:   &wire.MaxDataFrame{MaximumData: f.connFlowController.ReceiveWindow()},
+		Handler: (*framerMaxDataHandler)(f),
+	}
+}
+
 // QueueNewToken queues a NEW_TOKEN frame, replacing a queued token.
 func (f *framer) QueueNewToken(token []byte) {
 	f.controlFrameMutex.Lock()

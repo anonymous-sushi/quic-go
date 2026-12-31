@@ -149,6 +149,7 @@ type packetPacker struct {
 	rand          rand.Rand
 
 	numNonAckElicitingAcks int
+	ackElicitor            func() ackhandler.Frame // added to some ACKs, a PING if nil
 	qlogger                qlogwriter.Recorder
 }
 
@@ -631,9 +632,15 @@ func (p *packetPacker) maybeGetAppDataPacket(
 		}
 		// the packet only contains an ACK
 		if p.numNonAckElicitingAcks >= protocol.MaxNonAckElicitingAcks {
-			ping := &wire.PingFrame{}
-			pl.frames = append(pl.frames, ackhandler.Frame{Frame: ping})
-			pl.length += ping.Length(v)
+			frame := ackhandler.Frame{Frame: &wire.PingFrame{}}
+			if p.ackElicitor != nil {
+				frame = p.ackElicitor()
+				if pl.length+frame.Frame.Length(v) > maxPayloadSize {
+					return pl // the next ACK may be shorter
+				}
+			}
+			pl.frames = append(pl.frames, frame)
+			pl.length += frame.Frame.Length(v)
 			p.numNonAckElicitingAcks = 0
 		} else {
 			p.numNonAckElicitingAcks++

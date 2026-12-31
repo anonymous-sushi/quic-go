@@ -186,3 +186,31 @@ func TestAppDataReceivedPacketTrackerIgnoreBelow(t *testing.T) {
 		"receivedPacketTracker BUG: ReceivedPacket called for old / duplicate packet 4",
 	)
 }
+
+func TestAppDataReceivedPacketTrackerDecimation(t *testing.T) {
+	rttStats := utils.NewRTTStats()
+	rttStats.UpdateRTT(40*time.Millisecond, 0)
+	tr := newAppDataReceivedPacketTracker(utils.DefaultLogger)
+	tr.decimation = &ackDecimation{rttStats: rttStats, first: protocol.InvalidPacketNumber}
+	now := monotime.Now()
+	receive := func(pn protocol.PacketNumber) *wire.AckFrame {
+		require.NoError(t, tr.ReceivedPacket(pn, protocol.ECNNon, now, true))
+		return tr.GetAckFrame(now, true)
+	}
+	for pn := protocol.PacketNumber(5); pn < 105; pn++ {
+		require.Equal(t, pn%2 == 0, receive(pn) != nil)
+		if pn%2 == 1 {
+			require.Equal(t, now.Add(MaxAckDelay), tr.GetAlarmTimeout())
+		}
+	}
+	deadline := now.Add(10 * time.Millisecond) // a quarter of the round-trip time
+	for pn := protocol.PacketNumber(105); pn < 114; pn++ {
+		require.Nil(t, receive(pn))
+		require.Equal(t, deadline, tr.GetAlarmTimeout()) // counts from the first packet
+		now = now.Add(time.Millisecond)
+	}
+	require.NotNil(t, receive(114))
+	require.Zero(t, tr.GetAlarmTimeout())
+	require.NotNil(t, receive(116)) // a gap
+	require.NotNil(t, receive(115)) // which closes
+}

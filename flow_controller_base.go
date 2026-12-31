@@ -17,6 +17,7 @@ type receiveFlowController struct {
 	receiveWindow        protocol.ByteCount
 	receiveWindowSize    protocol.ByteCount
 	maxReceiveWindowSize protocol.ByteCount
+	chromium             bool // update the window only once half of it is used
 
 	allowWindowIncrease func(size protocol.ByteCount) bool
 
@@ -42,6 +43,9 @@ func (c *receiveFlowController) addBytesRead(n protocol.ByteCount) {
 
 func (c *receiveFlowController) hasWindowUpdate() bool {
 	bytesRemaining := c.receiveWindow - c.bytesRead
+	if c.chromium {
+		return bytesRemaining < c.receiveWindowSize/2
+	}
 	// update the window when more than the threshold was consumed
 	return bytesRemaining <= protocol.ByteCount(float64(c.receiveWindowSize)*(1-protocol.WindowUpdateThreshold))
 }

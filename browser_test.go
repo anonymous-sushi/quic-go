@@ -401,3 +401,72 @@ func TestBrowserUnanswered(t *testing.T) {
 		require.Equal(t, 6, silent.Stats().PacketsRcvd)
 	})
 }
+
+// TestBrowserDownload checks acknowledgments and flow control updates.
+func TestBrowserDownload(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, server, sent := browserPair(t, 40*time.Millisecond, nil)
+		go func() {
+			str, err := server.OpenUniStream()
+			if err != nil {
+				return
+			}
+			defer str.Close()
+			str.Write(make([]byte, 10<<20))
+		}()
+		str, err := client.AcceptUniStream(t.Context())
+		require.NoError(t, err)
+		n, err := io.Copy(io.Discard, str)
+		require.NoError(t, err)
+		require.EqualValues(t, 10<<20, n)
+		time.Sleep(time.Second)
+
+		steps := make(map[protocol.PacketNumber]int)
+		var early, last protocol.PacketNumber
+		var acks, sinceOther int
+		var streamUpdates, dataUpdates []protocol.ByteCount
+		for _, e := range sent.Events(qlog.PacketSent{}) {
+			p := e.(qlog.PacketSent)
+			if p.Header.PacketType != qlog.PacketType1RTT {
+				continue
+			}
+			var elicits bool
+			for _, f := range p.Frames {
+				switch f := f.Frame.(type) {
+				case *qlog.AckFrame:
+					largest := f.LargestAcked()
+					if largest > 120 {
+						steps[largest-last]++
+						acks++
+						require.LessOrEqual(t, f.DelayTime, 10*time.Millisecond)
+					} else if largest <= 100 && last > 0 {
+						early = max(early, largest-last)
+					}
+					last = largest
+				case *qlog.MaxDataFrame:
+					elicits = true
+					dataUpdates = append(dataUpdates, f.MaximumData)
+				case *qlog.MaxStreamDataFrame:
+					elicits = true
+					streamUpdates = append(streamUpdates, f.MaximumStreamData)
+				case *qlog.PingFrame:
+					t.Fatal("unexpected PING")
+				}
+			}
+			if elicits {
+				require.LessOrEqual(t, sinceOther, 19)
+				sinceOther = 0
+			} else {
+				sinceOther++
+			}
+		}
+		t.Log("steps:", steps, "stream updates:", streamUpdates, "connection updates:", dataUpdates)
+		require.LessOrEqual(t, early, protocol.PacketNumber(3)) // the server skips numbers
+		require.Greater(t, 10*steps[10], 9*acks)
+		require.Greater(t, streamUpdates[0], protocol.ByteCount(6291456*3/2))
+		require.Less(t, streamUpdates[0], protocol.ByteCount(6291456*3/2+100000))
+		require.EqualValues(t, 15728640, dataUpdates[0])
+		require.Greater(t, len(dataUpdates), acks/25)
+		require.Greater(t, dataUpdates[len(dataUpdates)-1], protocol.ByteCount(15728640*3/2))
+	})
+}

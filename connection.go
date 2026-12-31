@@ -475,7 +475,7 @@ var newClientConnection = func(
 		s.logger,
 	)
 	if s.chromium() {
-		ackhandler.ImitateChromium(s.sentPacketHandler)
+		ackhandler.ImitateChromium(s.sentPacketHandler, &s.receivedPacketHandler, s.rttStats)
 	}
 	s.maxPayloadSizeEstimate.Store(uint32(estimateMaxPayloadSize(s.config.initialPacketSize())))
 	params := &wire.TransportParameters{
@@ -528,7 +528,11 @@ var newClientConnection = func(
 	)
 	s.cryptoStreamHandler = cs
 	s.unpacker = newPacketUnpacker(cs, s.srcConnIDLen)
-	s.packer = newPacketPacker(srcConnID, s.connIDManager.Get, s.cryptoStreamManager, s.sentPacketHandler, cs, s.framer, &s.receivedPacketHandler, s.datagramQueue, s.perspective, s.qlogger)
+	packer := newPacketPacker(srcConnID, s.connIDManager.Get, s.cryptoStreamManager, s.sentPacketHandler, cs, s.framer, &s.receivedPacketHandler, s.datagramQueue, s.perspective, s.qlogger)
+	if s.chromium() {
+		packer.ackElicitor = s.framer.currentMaxData
+	}
+	s.packer = packer
 	if token != nil {
 		s.packer.SetToken(token.data)
 	}
@@ -560,6 +564,7 @@ func (c *Conn) preSetup(r *pathReceiver) {
 		c.rttStats,
 		c.logger,
 	)
+	c.connFlowController.chromium = c.chromium()
 	c.earlyConnReadyChan = make(chan struct{})
 	c.streamsMap = newStreamsMap(
 		c.ctx,
@@ -1092,6 +1097,9 @@ func (c *Conn) handlePackets() (wasProcessed bool, _ error) {
 		}
 		if processed {
 			wasProcessed = true
+		}
+		if c.receivedPacketHandler.AckDue() {
+			break // later packets belong to the next ACK
 		}
 		// Prioritize sending of CRYPTO data.
 		// This is especially relevant when processing 0-RTT packets.
@@ -3195,7 +3203,7 @@ func (c *Conn) newFlowController(id protocol.StreamID) *streamFlowController {
 			initialSendWindow = p.InitialMaxStreamDataBidiLocal
 		}
 	}
-	return newStreamFlowController(
+	fc := newStreamFlowController(
 		id,
 		c.connFlowController,
 		protocol.ByteCount(c.config.InitialStreamReceiveWindow),
@@ -3204,6 +3212,8 @@ func (c *Conn) newFlowController(id protocol.StreamID) *streamFlowController {
 		c.rttStats,
 		c.logger,
 	)
+	fc.chromium = c.chromium()
+	return fc
 }
 
 // chromium reports whether the connection imitates Chromium.
