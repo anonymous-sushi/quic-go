@@ -163,7 +163,6 @@ func NewSentPacketHandler(
 	h := &sentPacketHandler{
 		peerCompletedAddressValidation: pers == protocol.PerspectiveServer,
 		peerAddressValidated:           pers == protocol.PerspectiveClient || clientAddressValidated,
-		chromium:                       initialPN == 1,
 		pns:                            newPacketNumberGenerator(initialPN, skipPacketInitialPeriod, skipPacketMaxPeriod),
 		hist:                           *newSentPacketHistory(),
 		timeThresholdEighths:           defaultTimeThresholdEighths,
@@ -1085,6 +1084,9 @@ func (h *sentPacketHandler) OnLossDetectionTimeout(now monotime.Time) error {
 			h.qlogger.RecordEvent(qlog.PTOCountUpdated{PTOCount: h.ptoCount})
 		}
 		h.numProbesToSend++
+		if h.chromium {
+			h.skipPacketNumber()
+		}
 		if h.initialPackets != nil {
 			h.ptoMode = SendPTOInitial
 		} else if h.handshakePackets != nil {
@@ -1116,6 +1118,9 @@ func (h *sentPacketHandler) OnLossDetectionTimeout(now monotime.Time) error {
 		h.qlogger.RecordEvent(qlog.PTOCountUpdated{PTOCount: h.ptoCount})
 	}
 	h.numProbesToSend += 2
+	if h.chromium && encLevel != protocol.Encryption1RTT {
+		h.skipPacketNumber()
+	}
 	//nolint:exhaustive // We never arm a PTO timer for 0-RTT packets.
 	switch encLevel {
 	case protocol.EncryptionInitial:
@@ -1123,9 +1128,7 @@ func (h *sentPacketHandler) OnLossDetectionTimeout(now monotime.Time) error {
 	case protocol.EncryptionHandshake:
 		h.ptoMode = SendPTOHandshake
 	case protocol.Encryption1RTT:
-		// skip a packet number in order to elicit an immediate ACK
-		pn := h.PopPacketNumber(protocol.PacketNumberSpaceAppData)
-		h.hist.SkippedPacket(pn)
+		h.skipPacketNumber()
 		h.ptoMode = SendPTOAppData
 	default:
 		return fmt.Errorf("PTO timer in unexpected encryption level: %s", encLevel)

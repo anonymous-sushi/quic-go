@@ -474,6 +474,9 @@ var newClientConnection = func(
 		s.qlogger,
 		s.logger,
 	)
+	if s.chromium() {
+		ackhandler.ImitateChromium(s.sentPacketHandler)
+	}
 	s.maxPayloadSizeEstimate.Store(uint32(estimateMaxPayloadSize(s.config.initialPacketSize())))
 	params := &wire.TransportParameters{
 		InitialMaxStreamDataBidiRemote: protocol.ByteCount(s.config.InitialStreamReceiveWindow),

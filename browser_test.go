@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -321,5 +322,41 @@ func TestBrowserKeepAlive(t *testing.T) {
 		require.Empty(t, packetsWith[*qlog.PingFrame](sent))
 		time.Sleep(2 * time.Second)
 		require.ErrorIs(t, context.Cause(client.Context()), &IdleTimeoutError{})
+	})
+}
+
+// TestBrowserPacketNumbers checks that only a probe leaves out a packet number.
+func TestBrowserPacketNumbers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var silent atomic.Bool
+		client, server, sent := browserPair(t, 10*time.Millisecond, func(p simnet.Packet) bool { return silent.Load() })
+		go func() {
+			for {
+				str, err := server.AcceptUniStream(context.Background())
+				if err != nil {
+					return
+				}
+				go io.Copy(io.Discard, str)
+			}
+		}()
+		str, err := client.OpenUniStream()
+		require.NoError(t, err)
+		_, err = str.Write(make([]byte, 3<<20))
+		require.NoError(t, err)
+		time.Sleep(time.Second)
+		silent.Store(true)
+		_, err = str.Write([]byte("lost"))
+		require.NoError(t, err)
+		time.Sleep(5 * time.Millisecond)
+		next := protocol.PacketNumber(1)
+		for _, e := range sent.Events(qlog.PacketSent{}) {
+			require.Equal(t, next, e.(qlog.PacketSent).Header.PacketNumber)
+			next++
+		}
+		require.Greater(t, next, protocol.PacketNumber(2000))
+		sent.Clear()
+		time.Sleep(100 * time.Millisecond)
+		silent.Store(false)
+		require.Equal(t, next+1, sent.Events(qlog.PacketSent{})[0].(qlog.PacketSent).Header.PacketNumber)
 	})
 }

@@ -19,7 +19,8 @@ const (
 // it randomly skips a packet number every averagePeriod packets (on average).
 // It is guaranteed to never skip two consecutive packet numbers.
 type packetNumberGenerator struct {
-	next protocol.PacketNumber
+	next       protocol.PacketNumber
+	sequential bool // never skip, as Chromium
 
 	period           uint32
 	maxPeriod        uint32
@@ -39,7 +40,7 @@ func newPacketNumberGenerator(initial protocol.PacketNumber, initialPeriod, maxP
 }
 
 func (p *packetNumberGenerator) Peek(allowSkip bool) protocol.PacketNumber {
-	if allowSkip && p.packetsUntilSkip == 0 {
+	if allowSkip && !p.sequential && p.packetsUntilSkip == 0 {
 		return p.next + 1
 	}
 	return p.next
@@ -48,6 +49,7 @@ func (p *packetNumberGenerator) Peek(allowSkip bool) protocol.PacketNumber {
 // Pop reports whether the packet number before the returned number was skipped.
 func (p *packetNumberGenerator) Pop(allowSkip bool) (bool, protocol.PacketNumber) {
 	next := p.next
+	allowSkip = allowSkip && !p.sequential
 	if allowSkip && p.packetsUntilSkip == 0 {
 		next++
 		p.next += 2
