@@ -34,6 +34,9 @@ const browserKeepAlive = 15 * time.Second
 // during the handshake, unless [Config].HandshakeIdleTimeout is set.
 const browserHandshakeIdleTimeout = 4 * time.Second
 
+// browserHandshakeTimeout limits the whole handshake with that idle timeout.
+const browserHandshakeTimeout = 10 * time.Second
+
 // idleClose is what Chromium sends when it gives up on a handshake.
 func idleClose(idle, timeout time.Duration, undecryptable int) *TransportError {
 	return &TransportError{ErrorMessage: fmt.Sprintf(

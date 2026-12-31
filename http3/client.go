@@ -518,22 +518,50 @@ func (c *ClientConn) upload(req *http.Request, str *RequestStream, uncork func()
 		err  error
 	}
 	buf := make([]byte, min(req.ContentLength, chunkSize))
+	type result struct {
+		n   int
+		err error
+	}
+	results := make(chan result, 1)
+	var pending bool // a Read into buf[start:] goes on
+	var start int
+	var total int64
 	read := func() chunk {
-		n, err := io.ReadAtLeast(req.Body, buf, 1)
-		for err == nil && n < len(buf) {
-			var m int
-			if m, err = req.Body.Read(buf[n:]); m == 0 && err == nil {
-				break
+		begin, n := start, start
+		start = 0
+		for {
+			if !pending {
+				pending = true
+				go func(b []byte) {
+					n, err := req.Body.Read(b)
+					results <- result{n, err}
+				}(buf[n:])
 			}
-			n += m
-		}
-		if err == io.EOF {
-			err = nil // the length tells whether anything is missing
-			if n == 0 {
-				err = io.ErrUnexpectedEOF
+			var r result
+			if n == begin {
+				r = <-results
+			} else {
+				select {
+				case r = <-results:
+				case <-time.After(10 * time.Millisecond): // the rest may depend on the response
+					start = n
+					return chunk{buf[begin:n], nil}
+				}
+			}
+			pending = false
+			n += r.n
+			total += int64(r.n)
+			if r.err == io.EOF {
+				r.err = nil // the length tells whether anything is missing
+				if n == begin {
+					r.err = io.ErrUnexpectedEOF
+				}
+				return chunk{buf[begin:n], r.err}
+			}
+			if r.err != nil || n == len(buf) || total >= req.ContentLength {
+				return chunk{buf[begin:n], r.err}
 			}
 		}
-		return chunk{buf[:n], err}
 	}
 	first := make(chan chunk, 1)
 	go func() { first <- read() }()
@@ -592,10 +620,7 @@ func (c *ClientConn) upload(req *http.Request, str *RequestStream, uncork func()
 				return maybeReplaceError(err)
 			}
 			uncork()
-			if <-longer {
-				return fmt.Errorf("http: ContentLength=%d with a longer Body", req.ContentLength)
-			}
-			return str.Close()
+			return str.Close() // it is too late to fail, and the body might never end
 		}
 		if _, err := str.str.writeUnframed(data); err != nil {
 			return err

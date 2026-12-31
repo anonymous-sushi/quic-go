@@ -142,6 +142,13 @@ func (s *ReceiveStream) ReleaseStreamCredit() {
 	s.sender.onStreamCreditReleased(s.streamID)
 }
 
+// canceled reports whether the application gave up reading.
+func (s *ReceiveStream) canceled() bool {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	return s.cancelledLocally
+}
+
 func (s *ReceiveStream) isNewlyCompleted() bool {
 	if s.completed {
 		return false

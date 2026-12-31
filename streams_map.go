@@ -133,7 +133,12 @@ func (m *streamsMap) hasRequests() bool {
 	m.mutex.Unlock()
 	mm.mutex.RLock()
 	defer mm.mutex.RUnlock()
-	return len(mm.streams) > 0
+	for _, str := range mm.streams {
+		if !str.receiveStr.canceled() {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *streamsMap) OpenUniStream() (*SendStream, error) {

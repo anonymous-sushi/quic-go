@@ -15,6 +15,9 @@ func (c *Config) Clone() *Config {
 }
 
 func (c *Config) handshakeTimeout() time.Duration {
+	if c.Browser.chromium() && c.HandshakeIdleTimeout == browserHandshakeIdleTimeout {
+		return browserHandshakeTimeout
+	}
 	return 2 * c.HandshakeIdleTimeout
 }
 
