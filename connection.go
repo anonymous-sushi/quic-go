@@ -233,6 +233,7 @@ type Conn struct {
 	// It is reset as soon as we receive a packet from the peer.
 	keepAlivePingSent bool
 	keepAliveInterval time.Duration
+	pingAt            monotime.Time // when imitating Chromium
 
 	datagramQueue *datagramQueue
 
@@ -536,7 +537,7 @@ func (c *Conn) preSetup(r *pathReceiver) {
 	c.largestRcvdAppData = protocol.InvalidPacketNumber
 	c.cryptoStreamManager = newCryptoStreamManager(c.perspective)
 	c.cryptoStreamManager.initialStream.browser = c.config.Browser
-	c.connIDManager.keep = c.config.Browser.chromium()
+	c.connIDManager.keep = c.chromium()
 	c.sendQueue = newSendQueue(c.conn)
 	c.frameParser = *wire.NewFrameParser(
 		c.config.EnableDatagrams,
@@ -703,6 +704,7 @@ runLoop:
 			c.logger.Debugf("Sending a keep-alive PING to keep the connection alive.")
 			c.framer.QueuePing()
 			c.keepAlivePingSent = true
+			c.pingAt = now.Add(browserKeepAlive)
 		} else if !c.handshakeComplete && now.Sub(c.creationTime) >= c.config.handshakeTimeout() {
 			c.destroyImpl(qerr.ErrHandshakeTimeout)
 			break runLoop
@@ -880,11 +882,33 @@ func (c *Conn) nextIdleTimeoutTime() monotime.Time {
 // Time when the next keep-alive packet should be sent.
 // It returns a zero time if no keep-alive should be sent.
 func (c *Conn) nextKeepAliveTime() monotime.Time {
+	if c.chromium() {
+		return c.nextBrowserPing()
+	}
 	if c.config.KeepAlivePeriod == 0 || c.keepAlivePingSent {
 		return 0
 	}
 	keepAliveInterval := max(c.keepAliveInterval, c.rttStats.PTO(true)*3/2)
 	return c.lastPacketReceivedTime.Add(keepAliveInterval)
+}
+
+// nextBrowserPing is the keep-alive time of Chromium, which only keeps a connection
+// alive while waiting for a response. Its timer moves in steps of a second or more.
+func (c *Conn) nextBrowserPing() monotime.Time {
+	if !c.handshakeComplete || !c.streamsMap.hasRequests() {
+		c.pingAt = 0
+		return 0
+	}
+	if c.pingAt.IsZero() {
+		c.pingAt = monotime.Now().Add(browserKeepAlive)
+	}
+	if at := c.idleTimeoutStartTime().Add(browserKeepAlive); at.Sub(c.pingAt) >= time.Second {
+		c.pingAt = at
+	}
+	if c.keepAlivePingSent || !c.pingAt.Before(c.nextIdleTimeoutTime()) {
+		return 0
+	}
+	return c.pingAt
 }
 
 func (c *Conn) maybeResetTimer() {
@@ -2139,7 +2163,7 @@ func (c *Conn) handleHandshakeEvents(now monotime.Time) error {
 			// Don't call handleHandshakeComplete yet.
 			// It's advantageous to process ACK frames that might be serialized after the CRYPTO frame first.
 			c.handshakeComplete = true
-			if c.perspective == protocol.PerspectiveClient && c.config.Browser.chromium() {
+			if c.chromium() {
 				select {
 				case <-c.earlyConnReadyChan: // the application has already sent something
 				default:
@@ -3171,6 +3195,11 @@ func (c *Conn) newFlowController(id protocol.StreamID) *streamFlowController {
 		c.rttStats,
 		c.logger,
 	)
+}
+
+// chromium reports whether the connection imitates Chromium.
+func (c *Conn) chromium() bool {
+	return c.perspective == protocol.PerspectiveClient && c.config.Browser.chromium()
 }
 
 // maxCork limits how long packets are held back.

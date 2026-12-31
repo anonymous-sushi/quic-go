@@ -126,6 +126,16 @@ func (m *streamsMap) OpenStreamSync(ctx context.Context) (*Stream, error) {
 	return mm.OpenStreamSync(ctx)
 }
 
+// hasRequests reports whether a bidirectional stream that we opened is still in use.
+func (m *streamsMap) hasRequests() bool {
+	m.mutex.Lock()
+	mm := m.outgoingBidiStreams
+	m.mutex.Unlock()
+	mm.mutex.RLock()
+	defer mm.mutex.RUnlock()
+	return len(mm.streams) > 0
+}
+
 func (m *streamsMap) OpenUniStream() (*SendStream, error) {
 	m.mutex.Lock()
 	reset := m.reset

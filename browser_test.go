@@ -2,8 +2,12 @@ package quic
 
 import (
 	"context"
+	"io"
 	"math/rand/v2"
+	"net"
+	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -13,6 +17,10 @@ import (
 	"github.com/anonymous-sushi/quic-go/internal/protocol"
 	"github.com/anonymous-sushi/quic-go/internal/testdata"
 	"github.com/anonymous-sushi/quic-go/internal/wire"
+	"github.com/anonymous-sushi/quic-go/qlog"
+	"github.com/anonymous-sushi/quic-go/qlogwriter"
+	"github.com/anonymous-sushi/quic-go/testutils/events"
+	"github.com/anonymous-sushi/quic-go/testutils/simnet"
 	tls "github.com/saucesteals/tlsx"
 )
 
@@ -212,4 +220,106 @@ func TestCorksDoNotAddUp(t *testing.T) {
 	close(stop)
 	<-stopped
 	require.Less(t, elapsed, 200*time.Millisecond)
+}
+
+// browserPair connects a client that imitates Chromium to a server, in simulated time,
+// and records what the client sends. Packets for which drop returns true get lost.
+func browserPair(t *testing.T, rtt time.Duration, drop func(simnet.Packet) bool) (client, server *Conn, sent *events.Recorder) {
+	t.Helper()
+	var router simnet.Router = &simnet.PerfectRouter{}
+	if drop != nil {
+		router = &lossyRouter{drop: drop}
+	}
+	n := &simnet.Simnet{Router: router}
+	settings := simnet.NodeBiDiLinkSettings{Latency: rtt / 2}
+	clientConn := n.NewEndpoint(&net.UDPAddr{IP: net.IPv4(1, 0, 0, 1), Port: 9001}, settings)
+	serverConn := n.NewEndpoint(&net.UDPAddr{IP: net.IPv4(1, 0, 0, 2), Port: 9002}, settings)
+	config := testdata.GetTLSConfig()
+	config.NextProtos = []string{"x"}
+	ln, err := Listen(serverConn, config, &Config{DisablePathMTUDiscovery: true})
+	require.NoError(t, err)
+	sent = &events.Recorder{}
+	client, err = Dial(t.Context(), clientConn, serverConn.LocalAddr(), &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"x"}}, &Config{
+		InitialPacketSize:              1250,
+		DisablePathMTUDiscovery:        true,
+		InitialStreamReceiveWindow:     6291456,
+		MaxStreamReceiveWindow:         6291456,
+		InitialConnectionReceiveWindow: 15728640,
+		MaxConnectionReceiveWindow:     15728640,
+		Browser:                        &Browser{DestinationConnectionIDLength: 8, Chromium: true},
+		Tracer: func(context.Context, bool, ConnectionID) qlogwriter.Trace {
+			return &events.Trace{Recorder: sent}
+		},
+	})
+	require.NoError(t, err)
+	client.Start()
+	server, err = ln.Accept(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		client.CloseWithError(0, "")
+		ln.Close()
+		clientConn.Close()
+		serverConn.Close()
+		n.Close()
+	})
+	return client, server, sent
+}
+
+type lossyRouter struct {
+	simnet.PerfectRouter
+	drop func(simnet.Packet) bool
+}
+
+func (r *lossyRouter) SendPacket(p simnet.Packet) error {
+	if r.drop(p) {
+		return nil
+	}
+	return r.PerfectRouter.SendPacket(p)
+}
+
+// packetsWith returns the sent packets that contain a frame of type T.
+func packetsWith[T any](r *events.Recorder) []events.Event {
+	var out []events.Event
+	for _, e := range r.EventsWithTime(qlog.PacketSent{}) {
+		if slices.ContainsFunc(e.Event.(qlog.PacketSent).Frames, func(f qlog.Frame) bool { _, ok := f.Frame.(T); return ok }) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func TestBrowserKeepAlive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, server, sent := browserPair(t, 30*time.Millisecond, nil)
+		time.Sleep(20 * time.Second) // nothing is open
+		start := time.Now()
+		str, err := client.OpenStreamSync(t.Context())
+		require.NoError(t, err)
+		_, err = str.Write([]byte("request"))
+		require.NoError(t, err)
+		require.NoError(t, str.Close())
+		in, err := server.AcceptStream(t.Context())
+		require.NoError(t, err)
+		_, err = io.ReadAll(in)
+		require.NoError(t, err)
+		sent.Clear()
+		time.Sleep(40 * time.Second)
+		pings := packetsWith[*qlog.PingFrame](sent)
+		require.Len(t, pings, 2)
+		require.Equal(t, 15*time.Second, pings[0].Time.Sub(start))
+		require.Equal(t, 30*time.Second, pings[1].Time.Sub(start))
+		require.Equal(t, 25, pings[0].Event.(qlog.PacketSent).Raw.Length)
+
+		_, err = in.Write([]byte("response"))
+		require.NoError(t, err)
+		require.NoError(t, in.Close())
+		_, err = io.ReadAll(str)
+		require.NoError(t, err)
+		sent.Clear()
+		time.Sleep(29 * time.Second)
+		require.NoError(t, client.Context().Err())
+		require.Empty(t, packetsWith[*qlog.PingFrame](sent))
+		time.Sleep(2 * time.Second)
+		require.ErrorIs(t, context.Cause(client.Context()), &IdleTimeoutError{})
+	})
 }

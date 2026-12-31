@@ -2,6 +2,7 @@ package quic
 
 import (
 	"math/rand/v2"
+	"time"
 
 	"github.com/anonymous-sushi/quic-go/internal/ackhandler"
 	"github.com/anonymous-sushi/quic-go/internal/protocol"
@@ -20,8 +21,13 @@ type Browser struct {
 	DestinationConnectionIDLength int
 	// Chromium reproduces Chromium's first flight: packet numbers from 1, and a
 	// ClientHello cut into two packets of shuffled fragments, pings and padding.
+	// Timers, acknowledgments and flow control follow Chromium as well, and
+	// [Config].KeepAlivePeriod has no effect.
 	Chromium bool
 }
+
+// browserKeepAlive is how long Chromium waits for a response before it sends a PING.
+const browserKeepAlive = 15 * time.Second
 
 func (b *Browser) chromium() bool { return b != nil && b.Chromium }
 
