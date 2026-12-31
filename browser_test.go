@@ -470,3 +470,63 @@ func TestBrowserDownload(t *testing.T) {
 		require.Greater(t, dataUpdates[len(dataUpdates)-1], protocol.ByteCount(15728640*3/2))
 	})
 }
+
+// TestBrowserHandshakeACKs checks that only a full handshake acknowledges the server's
+// flight in a datagram of its own.
+func TestBrowserHandshakeACKs(t *testing.T) {
+	defer requireNothingRunning(t)
+	config := testdata.GetTLSConfig()
+	config.NextProtos = []string{"x"}
+	ln, err := ListenAddr("127.0.0.1:0", config, nil)
+	require.NoError(t, err)
+	defer ln.Close()
+	clientConfig := &tls.Config{ServerName: "localhost", InsecureSkipVerify: true, NextProtos: []string{"x"}}
+	var resumed bool
+	for range 30 {
+		sent := &events.Recorder{}
+		if !resumed {
+			clientConfig.ClientSessionCache = tls.NewLRUClientSessionCache(1)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		conn, err := DialAddr(ctx, ln.Addr().String(), clientConfig, &Config{
+			InitialPacketSize: 1250,
+			Browser:           &Browser{DestinationConnectionIDLength: 8, Chromium: true},
+			Tracer: func(context.Context, bool, ConnectionID) qlogwriter.Trace {
+				return &events.Trace{Recorder: sent}
+			},
+		})
+		require.NoError(t, err)
+		str, err := conn.OpenUniStream()
+		require.NoError(t, err)
+		_, err = str.Write([]byte("first data"))
+		require.NoError(t, err)
+		conn.Start()
+		time.Sleep(50 * time.Millisecond) // for the session ticket
+		require.Equal(t, resumed, conn.ConnectionState().TLS.DidResume)
+		conn.CloseWithError(0, "")
+		packets := sent.Events(qlog.PacketSent{})[2:] // after the ClientHello
+		if p := packets[0].(qlog.PacketSent); p.Header.PacketType == qlog.PacketTypeInitial && p.Raw.Length == 1250 {
+			continue // the server's flight arrived in pieces, which get their own ACKs
+		}
+		if resumed {
+			require.Equal(t, qlog.PacketTypeHandshake, packets[0].(qlog.PacketSent).Header.PacketType)
+			require.Len(t, packets[0].(qlog.PacketSent).Frames, 2)
+			return
+		}
+		var size int
+		for i, typ := range []qlog.PacketType{qlog.PacketTypeInitial, qlog.PacketTypeHandshake} {
+			p := packets[i].(qlog.PacketSent)
+			require.Equal(t, typ, p.Header.PacketType)
+			require.IsType(t, &qlog.AckFrame{}, p.Frames[0].Frame)
+			require.False(t, slices.ContainsFunc(p.Frames, func(f qlog.Frame) bool { _, ok := f.Frame.(*qlog.CryptoFrame); return ok }))
+			size += p.Raw.Length
+		}
+		require.Equal(t, 1250, size)
+		finished := packets[2].(qlog.PacketSent)
+		require.Equal(t, qlog.PacketTypeHandshake, finished.Header.PacketType)
+		require.IsType(t, &qlog.CryptoFrame{}, finished.Frames[0].Frame)
+		resumed = true
+	}
+	t.Fatal("the server's flight always arrived in pieces")
+}

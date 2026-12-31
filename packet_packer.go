@@ -150,6 +150,7 @@ type packetPacker struct {
 
 	numNonAckElicitingAcks int
 	ackElicitor            func() ackhandler.Frame // added to some ACKs, a PING if nil
+	resumed                func() bool             // set if acknowledgments follow Chromium
 	qlogger                qlogwriter.Recorder
 }
 
@@ -363,15 +364,20 @@ func (p *packetPacker) PackCoalescedPacket(onlyAck bool, maxSize protocol.ByteCo
 		return nil, err
 	}
 	var size protocol.ByteCount
-	if initialSealer != nil && !p.skipsInitialACK(onlyAck) {
+	// Without resumption, Chromium acknowledges the server's flight while it verifies the
+	// certificate, in a datagram of its own.
+	ackFlight := p.skipsInitialACK(onlyAck) && p.resumed != nil && !p.resumed()
+	ackFlight = ackFlight && initialSealer != nil
+	if initialSealer != nil && (ackFlight || !p.skipsInitialACK(onlyAck)) {
 		initialHdr, initialPayload = p.maybeGetCryptoPacket(
 			maxSize-protocol.ByteCount(initialSealer.Overhead()),
 			protocol.EncryptionInitial,
 			now,
 			false,
-			onlyAck,
+			onlyAck || ackFlight,
 			v,
 		)
+		ackFlight = ackFlight && initialPayload.length > 0
 		if initialPayload.length > 0 {
 			// reserve the number before preparing the next coalesced packet
 			if pn := p.pnManager.PopPacketNumber(protocol.PacketNumberSpaceInitial); pn != initialHdr.PacketNumber {
@@ -395,7 +401,7 @@ func (p *packetPacker) PackCoalescedPacket(onlyAck bool, maxSize protocol.ByteCo
 				protocol.EncryptionHandshake,
 				now,
 				false,
-				onlyAck,
+				onlyAck || ackFlight,
 				v,
 			)
 			if handshakePayload.length > 0 {
@@ -413,7 +419,7 @@ func (p *packetPacker) PackCoalescedPacket(onlyAck bool, maxSize protocol.ByteCo
 	var oneRTTSealer handshake.ShortHeaderSealer
 	var connID protocol.ConnectionID
 	var kp protocol.KeyPhaseBit
-	if (onlyAck && size == 0) || (!onlyAck && size < maxSize-protocol.MinCoalescedPacketSize) {
+	if (onlyAck && size == 0) || (!onlyAck && !ackFlight && size < maxSize-protocol.MinCoalescedPacketSize) {
 		var err error
 		oneRTTSealer, err = p.cryptoSetup.Get1RTTSealer()
 		if err != nil && err != handshake.ErrKeysDropped && err != handshake.ErrKeysNotYetAvailable {

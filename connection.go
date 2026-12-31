@@ -534,6 +534,7 @@ var newClientConnection = func(
 	packer := newPacketPacker(srcConnID, s.connIDManager.Get, s.cryptoStreamManager, s.sentPacketHandler, cs, s.framer, &s.receivedPacketHandler, s.datagramQueue, s.perspective, s.qlogger)
 	if s.chromium() {
 		packer.ackElicitor = s.framer.currentMaxData
+		packer.resumed = func() bool { return cs.ConnectionState().DidResume }
 	}
 	s.packer = packer
 	if token != nil {
