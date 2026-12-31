@@ -2134,3 +2134,48 @@ func TestSendStreamResetStreamAtRandomized(t *testing.T) {
 	require.GreaterOrEqual(t, highestOffset, reliableOffset)
 	require.Equal(t, data[:reliableOffset], received[:reliableOffset])
 }
+
+func TestSendStreamWriteAndClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const streamID protocol.StreamID = 42
+		mockSender := NewMockStreamSender(gomock.NewController(t))
+		mockSender.EXPECT().onHasStreamData(streamID, gomock.Any()).AnyTimes()
+		str := newSendStream(context.Background(), streamID, mockSender, newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount))
+
+		// a write that fails leaves the stream open
+		str.SetWriteDeadline(time.Now().Add(time.Second))
+		_, err := str.WriteAndClose(make([]byte, 5000))
+		require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+		frame, _, _ := str.popStreamFrame(protocol.MaxByteCount, protocol.Version1)
+		require.Nil(t, frame.Frame)
+		str.SetWriteDeadline(time.Time{})
+
+		_, err = str.Write([]byte("foo"))
+		require.NoError(t, err)
+		done := make(chan error, 1)
+		go func() {
+			_, err := str.WriteAndClose(make([]byte, 3000))
+			done <- err
+		}()
+		synctest.Wait()
+		var frames []ackhandler.StreamFrame
+		for {
+			frame, _, _ := str.popStreamFrame(1200, protocol.Version1) // before Close gets a chance to run
+			if frame.Frame == nil {
+				break
+			}
+			frames = append(frames, frame)
+		}
+		require.Len(t, frames, 4)
+		for i, f := range frames {
+			require.Equal(t, i == 3, f.Frame.Fin)
+			require.NotEmpty(t, f.Frame.Data)
+		}
+		mockSender.EXPECT().onStreamCompleted(streamID)
+		for _, f := range frames {
+			f.Handler.OnAcked(f.Frame)
+		}
+		require.NoError(t, <-done)
+		require.ErrorIs(t, context.Cause(str.Context()), ErrStreamClosed)
+	})
+}

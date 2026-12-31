@@ -47,6 +47,7 @@ type SendStream struct {
 	// This method returns 0 if the peer doesn't support the RESET_STREAM_AT extension.
 	reliableSize protocol.ByteCount
 	writeOffset  protocol.ByteCount
+	finalSize    protocol.ByteCount // set by WriteAndClose, else zero
 
 	shutdownErr            error
 	resetErr               *StreamError
@@ -139,6 +140,25 @@ func (s *SendStream) WriteWithLimit(p []byte, limiter func(maxBytes int) int) (i
 		s.sender.onStreamCompleted(s.streamID)
 	}
 	return n, err
+}
+
+// WriteAndClose is like Write followed by Close, but the last STREAM frame with data
+// always carries the FIN. The stream stays open if it fails.
+func (s *SendStream) WriteAndClose(p []byte) (int, error) {
+	s.mutex.Lock()
+	s.finalSize = s.writeOffset + protocol.ByteCount(len(p))
+	if s.nextFrame != nil {
+		s.finalSize += s.nextFrame.DataLen()
+	}
+	s.mutex.Unlock()
+	n, err := s.Write(p)
+	if err != nil {
+		s.mutex.Lock()
+		s.finalSize = 0
+		s.mutex.Unlock()
+		return n, err
+	}
+	return n, s.Close()
 }
 
 // TryWriteAll writes data to the stream if it can be queued immediately.
@@ -479,7 +499,7 @@ func (s *SendStream) popNewStreamFrameForPacket(maxBytes protocol.ByteCount, v p
 		blocked = s.maybeGetBlockedFrame()
 	}
 	// After a reset, the RESET_STREAM_AT frame carries the Final Size.
-	f.Fin = s.finishedWriting && s.resetErr == nil && s.dataForWriting == nil && s.nextFrame == nil && !s.finSent
+	f.Fin = (s.finishedWriting || s.writeOffset == s.finalSize) && s.resetErr == nil && s.dataForWriting == nil && s.nextFrame == nil && !s.finSent
 	if f.Fin {
 		s.finSent = true
 	}
@@ -643,6 +663,7 @@ func (s *SendStream) Close() error {
 		s.cancellationFlagged = true
 	}
 	completed := s.isNewlyCompleted()
+	finSent := s.finSent // by WriteAndClose
 	s.mutex.Unlock()
 
 	if completed {
@@ -650,6 +671,10 @@ func (s *SendStream) Close() error {
 	}
 	if cancelled {
 		return fmt.Errorf("close called for canceled stream %d", s.streamID)
+	}
+	if finSent {
+		s.ctxCancel(ErrStreamClosed)
+		return nil
 	}
 	s.sender.onHasStreamData(s.streamID, s) // need to send the FIN, must be called without holding the mutex
 

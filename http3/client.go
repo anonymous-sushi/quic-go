@@ -553,6 +553,7 @@ func (c *ClientConn) upload(req *http.Request, str *RequestStream, uncork func()
 		next = <-first
 	}
 	remaining := req.ContentLength
+	var longer chan bool // whether the body goes on after its announced length
 	for {
 		if next.err != nil {
 			return next.err
@@ -565,24 +566,42 @@ func (c *ClientConn) upload(req *http.Request, str *RequestStream, uncork func()
 			data = append(head, data...)
 			head = nil
 		}
+		if remaining == 0 {
+			longer = make(chan bool, 1)
+			go func() {
+				n, _ := io.ReadFull(req.Body, make([]byte, 1))
+				longer <- n > 0
+			}()
+			timer.Reset(10 * time.Millisecond)
+			select {
+			case is := <-longer:
+				if is {
+					return fmt.Errorf("http: ContentLength=%d with a longer Body", req.ContentLength)
+				}
+				longer <- false
+			case <-timer.C: // the body might end only after the response
+			}
+		}
 		const small = 1000 // fits into a packet along with everything before it
 		if len(data) > small || remaining > 0 {
 			uncork()
 		}
+		if remaining == 0 {
+			// The last packet with data also ends the stream.
+			if _, err := str.str.QUICStream().WriteAndClose(data); err != nil {
+				return maybeReplaceError(err)
+			}
+			uncork()
+			if <-longer {
+				return fmt.Errorf("http: ContentLength=%d with a longer Body", req.ContentLength)
+			}
+			return str.Close()
+		}
 		if _, err := str.str.writeUnframed(data); err != nil {
 			return err
 		}
-		if remaining == 0 {
-			break
-		}
 		next = read()
 	}
-	if n, _ := io.ReadFull(req.Body, make([]byte, 1)); n > 0 {
-		return fmt.Errorf("http: ContentLength=%d with a longer Body", req.ContentLength)
-	}
-	err := str.Close()
-	uncork()
-	return err
 }
 
 // readResponse reads the final response header.

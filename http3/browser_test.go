@@ -540,3 +540,57 @@ func TestBrowserSlowUploadHoldsNothingUp(t *testing.T) {
 	require.NoError(t, <-uploads)
 	require.NoError(t, <-uploads)
 }
+
+// TestBrowserUploadEnd checks that the last packet with data ends the stream.
+func TestBrowserUploadEnd(t *testing.T) {
+	conn := newUDPConnLocalhost(t)
+	received := make(chan int64, 1)
+	server := &Server{TLSConfig: getTLSConfig(), Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, _ := io.Copy(io.Discard, r.Body)
+		received <- n
+	})}
+	go server.Serve(conn)
+	defer server.Close()
+	tr, sent := tracedBrowser(t)
+	defer tr.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for i, size := range []int64{3, 1000, 5000, 256 << 10, 3 << 20} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+strings.Replace(conn.LocalAddr().String(), "127.0.0.1", "localhost", 1), bytes.NewReader(make([]byte, size)))
+		require.NoError(t, err)
+		_, err = tr.RoundTrip(req)
+		require.NoError(t, err)
+		require.Equal(t, size, <-received)
+		var fins int
+		for _, frames := range sent() {
+			for _, f := range frames {
+				if f.StreamID == quic.StreamID(4*i) && f.Fin {
+					fins++
+					require.NotZero(t, f.Length, "body of %d bytes", size)
+				}
+			}
+		}
+		require.Equal(t, 1, fins)
+	}
+}
+
+// TestBrowserLongBody checks that a body longer than announced fails.
+func TestBrowserLongBody(t *testing.T) {
+	conn := newUDPConnLocalhost(t)
+	server := &Server{TLSConfig: getTLSConfig(), Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			panic(http.ErrAbortHandler)
+		}
+	})}
+	go server.Serve(conn)
+	defer server.Close()
+	tr := browserTransport()
+	defer tr.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+strings.Replace(conn.LocalAddr().String(), "127.0.0.1", "localhost", 1), strings.NewReader("abcdef"))
+	require.NoError(t, err)
+	req.ContentLength = 3
+	_, err = tr.RoundTrip(req)
+	require.Error(t, err)
+}
