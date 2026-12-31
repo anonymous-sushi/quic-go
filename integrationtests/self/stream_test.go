@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/quicvarint"
+	"github.com/anonymous-sushi/quicx"
+	"github.com/anonymous-sushi/quicx/quicvarint"
 
 	"golang.org/x/sync/errgroup"
 

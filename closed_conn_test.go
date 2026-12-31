@@ -4,8 +4,8 @@ import (
 	"net"
 	"testing"
 
-	"github.com/quic-go/quic-go/internal/udp"
-	"github.com/quic-go/quic-go/internal/utils"
+	"github.com/anonymous-sushi/quicx/internal/udp"
+	"github.com/anonymous-sushi/quicx/internal/utils"
 
 	"github.com/stretchr/testify/require"
 )

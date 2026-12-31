@@ -7,10 +7,10 @@ import (
 	"io"
 	"maps"
 
-	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/http3/qlog"
-	"github.com/quic-go/quic-go/qlogwriter"
-	"github.com/quic-go/quic-go/quicvarint"
+	"github.com/anonymous-sushi/quicx"
+	"github.com/anonymous-sushi/quicx/http3/qlog"
+	"github.com/anonymous-sushi/quicx/qlogwriter"
+	"github.com/anonymous-sushi/quicx/quicvarint"
 )
 
 // FrameType is the frame type of a HTTP/3 frame

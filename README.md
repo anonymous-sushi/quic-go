@@ -1,3 +1,10 @@
+# quicx
+
+A fork of [quic-go](https://github.com/quic-go/quic-go) v0.67.0 for [mimic](https://github.com/saucesteals/mimic).
+It runs on [tlsx](https://github.com/saucesteals/tlsx) instead of `crypto/tls`, and `quic.Config.Browser` and
+`http3.Transport.Browser` make clients send packets, streams and headers the way Chrome does. Without them it
+behaves like quic-go. The original README follows.
+
 <div align="center" style="margin-bottom: 15px;">
   <img src="./assets/quic-go-logo.png" width="700" height="auto">
 </div>

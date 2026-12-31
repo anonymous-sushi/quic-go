@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/qlogwriter"
-	"github.com/quic-go/quic-go/quicvarint"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quicx/qlogwriter"
+	"github.com/anonymous-sushi/quicx/quicvarint"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -128,6 +128,8 @@ func configWithNonZeroNonFunctionFields(t *testing.T) *Config {
 			f.Set(reflect.ValueOf(true))
 		case "Allow0RTT":
 			f.Set(reflect.ValueOf(true))
+		case "Browser":
+			f.Set(reflect.ValueOf(&Browser{Chromium: true}))
 		case "EnableStreamResetPartialDelivery":
 			f.Set(reflect.ValueOf(true))
 		case "CongestionControl":

@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
+	tls "github.com/saucesteals/tlsx"
 	"io"
 	"net"
 	"reflect"
@@ -16,16 +16,16 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/quic-go/quic-go/internal/ackhandler"
-	"github.com/quic-go/quic-go/internal/handshake"
-	"github.com/quic-go/quic-go/internal/monotime"
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/internal/qerr"
-	"github.com/quic-go/quic-go/internal/udp"
-	"github.com/quic-go/quic-go/internal/utils"
-	"github.com/quic-go/quic-go/internal/wire"
-	"github.com/quic-go/quic-go/qlog"
-	"github.com/quic-go/quic-go/qlogwriter"
+	"github.com/anonymous-sushi/quicx/internal/ackhandler"
+	"github.com/anonymous-sushi/quicx/internal/handshake"
+	"github.com/anonymous-sushi/quicx/internal/monotime"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quicx/internal/qerr"
+	"github.com/anonymous-sushi/quicx/internal/udp"
+	"github.com/anonymous-sushi/quicx/internal/utils"
+	"github.com/anonymous-sushi/quicx/internal/wire"
+	"github.com/anonymous-sushi/quicx/qlog"
+	"github.com/anonymous-sushi/quicx/qlogwriter"
 )
 
 type unpacker interface {
@@ -197,6 +197,8 @@ type Conn struct {
 	undecryptablePacketsToProcess []receivedPacketWithChecksum
 
 	earlyConnReadyChan chan struct{}
+	corks              atomic.Int32
+	uncorkHandshake    atomic.Pointer[func()]
 	sentFirstPacket    bool
 	droppedInitialKeys bool
 	handshakeComplete  bool
@@ -462,7 +464,7 @@ var newClientConnection = func(
 		s.rttStats,
 		&s.connStats,
 		false, // has no effect
-		s.conn.capabilities().ECN,
+		s.conn.capabilities().ECN && !s.config.Browser.chromium(), // Chromium does not use it
 		s.config.CongestionControl,
 		s.receivedPacketHandler.IgnorePacketsBelow,
 		s.perspective,
@@ -503,9 +505,14 @@ var newClientConnection = func(
 	if s.qlogger != nil {
 		s.qlogTransportParameters(params, protocol.PerspectiveClient)
 	}
+	var transportParameters func([]byte) []byte
+	if s.config.Browser != nil {
+		transportParameters = s.config.Browser.TransportParameters
+	}
 	cs := handshake.NewCryptoSetupClient(
 		destConnID,
 		params,
+		transportParameters,
 		tlsConf,
 		enable0RTT,
 		s.rttStats,
@@ -526,6 +533,8 @@ var newClientConnection = func(
 func (c *Conn) preSetup(r *pathReceiver) {
 	c.largestRcvdAppData = protocol.InvalidPacketNumber
 	c.cryptoStreamManager = newCryptoStreamManager(c.perspective)
+	c.cryptoStreamManager.initialStream.browser = c.config.Browser
+	c.connIDManager.keep = c.config.Browser.chromium()
 	c.sendQueue = newSendQueue(c.conn)
 	c.frameParser = *wire.NewFrameParser(
 		c.config.EnableDatagrams,
@@ -726,6 +735,11 @@ runLoop:
 
 		if c.closeErr.Load() != nil {
 			break runLoop
+		}
+
+		if c.corks.Load() > 0 {
+			c.pacingDeadline = 0
+			continue // the last uncork schedules sending
 		}
 
 		c.blocked = blockModeNone // sending might set it back to true if we're congestion limited
@@ -2109,6 +2123,14 @@ func (c *Conn) handleHandshakeEvents(now monotime.Time) error {
 			// Don't call handleHandshakeComplete yet.
 			// It's advantageous to process ACK frames that might be serialized after the CRYPTO frame first.
 			c.handshakeComplete = true
+			if c.perspective == protocol.PerspectiveClient && c.config.Browser.chromium() {
+				select {
+				case <-c.earlyConnReadyChan: // the application has already sent something
+				default:
+					uncork := c.Cork()
+					c.uncorkHandshake.Store(&uncork)
+				}
+			}
 		case handshake.EventReceivedTransportParameters:
 			err = c.handleTransportParameters(ev.TransportParameters)
 		case handshake.EventRestoredTransportParameters:
@@ -3128,6 +3150,35 @@ func (c *Conn) newFlowController(id protocol.StreamID) *streamFlowController {
 		c.rttStats,
 		c.logger,
 	)
+}
+
+// maxCork limits how long packets are held back.
+const maxCork = 5 * time.Millisecond
+
+// Cork holds packets back until the returned function is called, so that small writes
+// to several streams share a packet. It does so for a few milliseconds at most.
+func (c *Conn) Cork() (uncork func()) {
+	c.corks.Add(1)
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			c.corks.Add(-1)
+			c.scheduleSending()
+		})
+	}
+	timer := time.AfterFunc(maxCork, release)
+	return func() {
+		timer.Stop()
+		release()
+	}
+}
+
+// Start tells a connection that imitates Chromium that the application has written its
+// first data. It goes out along with the end of the handshake, which waits for it.
+func (c *Conn) Start() {
+	if uncork := c.uncorkHandshake.Swap(nil); uncork != nil {
+		(*uncork)()
+	}
 }
 
 // scheduleSending signals that we have data for sending

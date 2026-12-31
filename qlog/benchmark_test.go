@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/internal/utils"
-	"github.com/quic-go/quic-go/internal/wire"
-	"github.com/quic-go/quic-go/qlogwriter"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quicx/internal/utils"
+	"github.com/anonymous-sushi/quicx/internal/wire"
+	"github.com/anonymous-sushi/quicx/qlogwriter"
 )
 
 type nopWriteCloserImpl struct{ io.Writer }

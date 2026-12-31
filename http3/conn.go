@@ -1,6 +1,7 @@
 package http3
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -12,11 +13,11 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/anonymous-sushi/quicx"
+	"github.com/anonymous-sushi/quicx/http3/qlog"
+	"github.com/anonymous-sushi/quicx/qlogwriter"
+	"github.com/anonymous-sushi/quicx/quicvarint"
 	"github.com/quic-go/qpack"
-	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/http3/qlog"
-	"github.com/quic-go/quic-go/qlogwriter"
-	"github.com/quic-go/quic-go/quicvarint"
 )
 
 const maxQuarterStreamID = 1<<60 - 1
@@ -35,7 +36,8 @@ type rawConn struct {
 	enableDatagrams bool
 
 	decoder             *qpack.Decoder
-	maxFieldSectionSize int // the SETTINGS_MAX_FIELD_SECTION_SIZE we send
+	browser             *browserConn // nil unless imitating a browser
+	maxFieldSectionSize int          // the SETTINGS_MAX_FIELD_SECTION_SIZE we send
 
 	streamMx sync.Mutex
 	streams  map[quic.StreamID]*stateTrackingStream
@@ -101,7 +103,7 @@ func (c *rawConn) ReadResponseHeader(r io.Reader, hf *headersFrame, fields *[]qp
 		return nil, err
 	}
 	rsp := &http.Response{}
-	if err := updateResponseFromHeaders(rsp, c.decoder.Decode(b), c.maxFieldSectionSize, fields); err != nil {
+	if err := updateResponseFromHeaders(rsp, c.decodeFields(r, b), c.maxFieldSectionSize, fields); err != nil {
 		return nil, err
 	}
 	return rsp, nil
@@ -114,7 +116,24 @@ func (c *rawConn) ReadTrailer(r io.Reader, hf *headersFrame, fields *[]qpack.Hea
 	if err != nil {
 		return nil, err
 	}
-	return parseTrailers(c.decoder.Decode(b), c.maxFieldSectionSize, fields)
+	return parseTrailers(c.decodeFields(r, b), c.maxFieldSectionSize, fields)
+}
+
+func (c *rawConn) decodeFields(r io.Reader, block []byte) qpack.DecodeFunc {
+	fp, ok := r.(*frameParser)
+	if c.browser == nil || !ok {
+		return c.decoder.Decode(block)
+	}
+	ctx := c.conn.Context()
+	c.streamMx.Lock()
+	str := c.streams[fp.streamID]
+	c.streamMx.Unlock()
+	if str != nil {
+		var done func()
+		ctx, done = str.decodeContext(ctx)
+		defer done()
+	}
+	return c.browser.decode(ctx, fp.streamID, block)
 }
 
 func (c *rawConn) readFieldSection(r io.Reader, hf *headersFrame) ([]byte, error) {
@@ -240,7 +259,8 @@ func (c *rawConn) handleUnidirectionalStream(str *quic.ReceiveStream, isServer b
 	c.AddQlogProducer()
 	defer c.RemoveQlogProducer()
 
-	streamType, err := quicvarint.Read(quicvarint.NewReader(str))
+	r := quicvarint.NewReader(str)
+	streamType, err := quicvarint.Read(r)
 	if err != nil {
 		if c.logger != nil {
 			c.logger.Debug("reading stream type on stream failed", "stream ID", str.StreamID(), "error", err)
@@ -261,12 +281,22 @@ func (c *rawConn) handleUnidirectionalStream(str *quic.ReceiveStream, isServer b
 	case streamTypeQPACKEncoderStream:
 		if isFirst := c.rcvdQPACKEncoderStr.CompareAndSwap(false, true); !isFirst {
 			c.CloseWithError(quic.ApplicationErrorCode(ErrCodeStreamCreationError), "duplicate QPACK encoder stream")
+			return
+		}
+		if c.browser != nil {
+			c.handleQPACKStream(func(r instructionReader) error { return c.browser.decoder.ReadInstructions(r) }, bufio.NewReader(str), errCodeQPACKEncoderStream)
+			return
 		}
 		// Our QPACK implementation doesn't use the dynamic table yet.
 		return
 	case streamTypeQPACKDecoderStream:
 		if isFirst := c.rcvdQPACKDecoderStr.CompareAndSwap(false, true); !isFirst {
 			c.CloseWithError(quic.ApplicationErrorCode(ErrCodeStreamCreationError), "duplicate QPACK decoder stream")
+			return
+		}
+		if c.browser != nil {
+			c.handleQPACKStream(func(r instructionReader) error { return c.browser.encoder.ReadInstructions(r) }, bufio.NewReader(str), errCodeQPACKDecoderStream)
+			return
 		}
 		// Our QPACK implementation doesn't use the dynamic table yet.
 		return
@@ -311,6 +341,12 @@ func (c *rawConn) handleControlStream(str *quic.ReceiveStream) {
 	if !ok {
 		c.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeMissingSettings), "")
 		return
+	}
+	if c.browser != nil {
+		if err := c.browser.handleSettings(sf.Other); err != nil {
+			c.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeSettingsError), "")
+			return
+		}
 	}
 	c.settings = &Settings{
 		EnableDatagrams:       sf.Datagram,

@@ -1,13 +1,13 @@
 package quic
 
 import (
-	"github.com/quic-go/quic-go/internal/ackhandler"
-	"github.com/quic-go/quic-go/internal/monotime"
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/internal/utils"
-	"github.com/quic-go/quic-go/internal/wire"
-	"github.com/quic-go/quic-go/qlog"
-	"github.com/quic-go/quic-go/qlogwriter"
+	"github.com/anonymous-sushi/quicx/internal/ackhandler"
+	"github.com/anonymous-sushi/quicx/internal/monotime"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quicx/internal/utils"
+	"github.com/anonymous-sushi/quicx/internal/wire"
+	"github.com/anonymous-sushi/quicx/qlog"
+	"github.com/anonymous-sushi/quicx/qlogwriter"
 )
 
 const (

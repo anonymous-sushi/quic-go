@@ -1,6 +1,7 @@
 package http3
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,9 +10,9 @@ import (
 	"net/http/httptrace"
 	"time"
 
-	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/http3/qlog"
-	"github.com/quic-go/quic-go/qlogwriter"
+	"github.com/anonymous-sushi/quicx"
+	"github.com/anonymous-sushi/quicx/http3/qlog"
+	"github.com/anonymous-sushi/quicx/qlogwriter"
 
 	"github.com/quic-go/qpack"
 )
@@ -463,6 +464,7 @@ type RequestStream struct {
 	requestWriter      *requestWriter
 	reqDone            chan<- struct{}
 	disableCompression bool
+	prefix             *bytes.Buffer // optional, gets the request header instead of the stream
 
 	sentRequest   bool
 	requestedGzip bool
@@ -624,7 +626,11 @@ func (s *RequestStream) sendRequestHeader(req *http.Request) error {
 	if !isExtendedConnectRequest(req) {
 		s.conn.RejectDatagrams(s.StreamID())
 	}
-	return maybeReplaceError(s.requestWriter.WriteRequestHeader(s.str.datagramStream, req, s.requestedGzip, s.str.StreamID(), s.str.qlogger))
+	var w io.Writer = s.str.datagramStream
+	if s.prefix != nil {
+		w = s.prefix
+	}
+	return maybeReplaceError(s.requestWriter.WriteRequestHeader(w, req, s.requestedGzip, s.str.StreamID(), s.str.qlogger))
 }
 
 // sendRequestTrailer sends request trailers to the stream.

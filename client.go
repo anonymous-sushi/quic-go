@@ -2,11 +2,11 @@ package quic
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
+	tls "github.com/saucesteals/tlsx"
 	"net"
 
-	"github.com/quic-go/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
 )
 
 // make it possible to mock connection ID for initial generation in the tests
@@ -17,11 +17,11 @@ var generateConnectionIDForInitial = protocol.GenerateConnectionIDForInitial
 // When the QUIC connection is closed, this UDP connection is closed.
 // See [Dial] for more details.
 func DialAddr(ctx context.Context, addr string, tlsConf *tls.Config, conf *Config) (*Conn, error) {
-	udpConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+	udpAddr, err := net.ResolveUDPAddr("udp", addr)
 	if err != nil {
 		return nil, err
 	}
-	udpAddr, err := net.ResolveUDPAddr("udp", addr)
+	udpConn, err := listenFor(udpAddr)
 	if err != nil {
 		return nil, err
 	}
@@ -40,11 +40,11 @@ func DialAddr(ctx context.Context, addr string, tlsConf *tls.Config, conf *Confi
 // DialAddrEarly establishes a new 0-RTT QUIC connection to a server.
 // See [DialAddr] for more details.
 func DialAddrEarly(ctx context.Context, addr string, tlsConf *tls.Config, conf *Config) (*Conn, error) {
-	udpConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+	udpAddr, err := net.ResolveUDPAddr("udp", addr)
 	if err != nil {
 		return nil, err
 	}
-	udpAddr, err := net.ResolveUDPAddr("udp", addr)
+	udpConn, err := listenFor(udpAddr)
 	if err != nil {
 		return nil, err
 	}
@@ -95,6 +95,14 @@ func Dial(ctx context.Context, c net.PacketConn, addr net.Addr, tlsConf *tls.Con
 		return nil, err
 	}
 	return conn, nil
+}
+
+// listenFor opens a socket of the address family of a server.
+func listenFor(addr *net.UDPAddr) (*net.UDPConn, error) {
+	if addr.IP.To4() == nil && addr.IP != nil {
+		return net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6zero})
+	}
+	return net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
 }
 
 func setupTransport(c net.PacketConn, tlsConf *tls.Config, createdPacketConn bool) (*Transport, error) {

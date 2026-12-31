@@ -7,7 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/quic-go/quic-go"
+	"github.com/anonymous-sushi/quicx"
 
 	"github.com/stretchr/testify/require"
 )

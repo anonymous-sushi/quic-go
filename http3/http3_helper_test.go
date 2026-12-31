@@ -6,10 +6,10 @@ import (
 	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	tls "github.com/saucesteals/tlsx"
 	"io"
 	"math/big"
 	"net"
@@ -20,11 +20,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anonymous-sushi/quicx"
+	"github.com/anonymous-sushi/quicx/http3/qlog"
+	"github.com/anonymous-sushi/quicx/qlogwriter"
+	"github.com/anonymous-sushi/quicx/quicvarint"
 	"github.com/quic-go/qpack"
-	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/http3/qlog"
-	"github.com/quic-go/quic-go/qlogwriter"
-	"github.com/quic-go/quic-go/quicvarint"
 
 	"github.com/stretchr/testify/require"
 )

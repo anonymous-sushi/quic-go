@@ -3,7 +3,7 @@ package congestion
 import (
 	"time"
 
-	"github.com/quic-go/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
 )
 
 // bandwidth of a connection

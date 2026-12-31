@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"hash/crc32"
 
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/internal/qerr"
-	"github.com/quic-go/quic-go/qlogwriter/jsontext"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quicx/internal/qerr"
+	"github.com/anonymous-sushi/quicx/qlogwriter/jsontext"
 )
 
 type (

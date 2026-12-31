@@ -3,7 +3,7 @@ package http3
 import (
 	"bytes"
 
-	"github.com/quic-go/quic-go/quicvarint"
+	"github.com/anonymous-sushi/quicx/quicvarint"
 )
 
 const serverSettingsSessionTicketPrefix = "quic-go h3 settings v1"

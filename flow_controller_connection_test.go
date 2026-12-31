@@ -4,10 +4,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/quic-go/quic-go/internal/monotime"
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/internal/qerr"
-	"github.com/quic-go/quic-go/internal/utils"
+	"github.com/anonymous-sushi/quicx/internal/monotime"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quicx/internal/qerr"
+	"github.com/anonymous-sushi/quicx/internal/utils"
 
 	"github.com/stretchr/testify/require"
 )

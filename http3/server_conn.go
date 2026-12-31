@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/qlogwriter"
+	"github.com/anonymous-sushi/quicx"
+	"github.com/anonymous-sushi/quicx/qlogwriter"
 )
 
 // RawServerConn is an HTTP/3 server connection.
@@ -116,7 +116,7 @@ func (c *RawServerConn) handleRequestStream(str *stateTrackingStream) {
 		_ = str.SetReadDeadline(time.Time{})
 	}
 
-	connState := conn.ConnectionState().TLS
+	connState := conn.ConnectionState().TLS.Standard()
 	req.TLS = &connState
 	req.RemoteAddr = conn.RemoteAddr().String()
 

@@ -5,9 +5,9 @@ import (
 	"net/netip"
 	"slices"
 
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/internal/wire"
-	"github.com/quic-go/quic-go/qlog"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quicx/internal/wire"
+	"github.com/anonymous-sushi/quicx/qlog"
 )
 
 // ConvertFrame converts a wire.Frame into a logging.Frame.
@@ -41,6 +41,8 @@ func toQlogFrame(frame wire.Frame) qlog.Frame {
 				Length: int64(len(f.Data)),
 			},
 		}
+	case *paddingFrame:
+		return qlog.Frame{Frame: &qlog.PaddingFrame{Length: int64(f.length)}}
 	default:
 		return qlog.Frame{Frame: frame}
 	}

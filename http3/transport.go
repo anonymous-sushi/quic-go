@@ -2,9 +2,9 @@ package http3
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
+	tls "github.com/saucesteals/tlsx"
 	"io"
 	"log/slog"
 	"net"
@@ -17,7 +17,7 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
-	"github.com/quic-go/quic-go"
+	"github.com/anonymous-sushi/quicx"
 )
 
 // Settings are HTTP/3 settings that apply to the underlying connection.
@@ -114,12 +114,18 @@ type Transport struct {
 
 	Logger *slog.Logger
 
+	// Browser makes new connections imitate a browser. It is optional.
+	Browser *Browser
+
 	mutex sync.Mutex
+
+	limitsMutex sync.Mutex
+	limits      map[string]qpackLimits // by host, for 0-RTT
 
 	initOnce sync.Once
 	initErr  error
 
-	newClientConn func(*quic.Conn) clientConn
+	newClientConn func(*quic.Conn) clientConn // replaced by tests
 
 	clients   map[string]*roundTripperWithCount
 	transport *quic.Transport
@@ -141,18 +147,6 @@ var (
 )
 
 func (t *Transport) init() error {
-	if t.newClientConn == nil {
-		t.newClientConn = func(conn *quic.Conn) clientConn {
-			return newClientConn(
-				conn,
-				t.EnableDatagrams,
-				t.AdditionalSettings,
-				t.MaxResponseHeaderBytes,
-				t.DisableCompression,
-				t.Logger,
-			)
-		}
-	}
 	if t.QUICConfig == nil {
 		t.QUICConfig = defaultQuicConfig.Clone()
 		t.QUICConfig.EnableDatagrams = t.EnableDatagrams
@@ -251,6 +245,14 @@ func (t *Transport) doRoundTripOpt(req *http.Request, opt RoundTripOpt, isRetrie
 		return nil, cl.dialErr
 	}
 	traceGotConn(trace, cl.conn, isReused)
+	early := false // whether this may be 0-RTT data that the server can refuse
+	if t.Browser != nil {
+		select {
+		case <-cl.conn.HandshakeComplete():
+		default:
+			early = true
+		}
+	}
 	rsp, err := cl.clientConn.RoundTrip(req)
 	if err != nil {
 		// request aborted due to context cancellation
@@ -259,18 +261,87 @@ func (t *Transport) doRoundTripOpt(req *http.Request, opt RoundTripOpt, isRetrie
 			return nil, err
 		default:
 		}
+		if early && cl.conn.Context().Err() != nil {
+			select {
+			case <-cl.conn.HandshakeComplete():
+			default:
+				t.removeClient(hostname)
+				return nil, &HandshakeError{err}
+			}
+		}
 		if isRetried {
 			return nil, err
 		}
 
 		t.removeClient(hostname)
+		if t.Browser != nil && errors.Is(err, quic.Err0RTTRejected) {
+			// The server ignored the request. Its session must not be offered again.
+			req = req.WithContext(context.WithValue(req.Context(), freshSessionKey{}, true))
+			return t.doRoundTripOpt(req, opt, true)
+		}
 		req, err = canRetryRequest(err, req)
 		if err != nil {
 			return nil, err
 		}
 		return t.doRoundTripOpt(req, opt, true)
 	}
+	if early && !isRetried && rsp.StatusCode == http.StatusTooEarly {
+		rsp.Body.Close()
+		select {
+		case <-cl.conn.HandshakeComplete():
+			return t.doRoundTripOpt(req, opt, true)
+		case <-req.Context().Done():
+			return nil, context.Cause(req.Context())
+		}
+	}
 	return rsp, nil
+}
+
+// freshSessionKey marks dials that must not resume a TLS session.
+type freshSessionKey struct{}
+
+// A HandshakeError means that a server never answered on a new connection, so the
+// request was not processed, or was one that browsers consider safe to repeat.
+type HandshakeError struct{ Err error }
+
+func (e *HandshakeError) Error() string { return "http3: handshake failed: " + e.Err.Error() }
+func (e *HandshakeError) Unwrap() error { return e.Err }
+
+// Connect waits for a connection to host, a host and port, starting one if needed.
+// The attempt goes on when ctx ends. Unless confirmed is set, a connection that can
+// send 0-RTT data is good enough.
+func (t *Transport) Connect(ctx context.Context, host string, confirmed bool) error {
+	t.initOnce.Do(func() { t.initErr = t.init() })
+	if t.initErr != nil {
+		return t.initErr
+	}
+	host = authorityAddr(host)
+	cl, _, err := t.getClient(ctx, host, false)
+	if err != nil {
+		return err
+	}
+	defer cl.useCount.Add(-1)
+	select {
+	case <-cl.dialing:
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+	if cl.dialErr != nil {
+		t.removeClient(host)
+		return cl.dialErr
+	}
+	if !confirmed {
+		return nil
+	}
+	select {
+	case <-cl.conn.HandshakeComplete():
+		return nil
+	case <-cl.conn.Context().Done():
+		t.removeClient(host)
+		return context.Cause(cl.conn.Context())
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
 }
 
 func canRetryRequest(err error, req *http.Request) (*http.Request, error) {
@@ -376,6 +447,9 @@ func (t *Transport) dial(ctx context.Context, hostname string) (*quic.Conn, clie
 		}
 		tlsConf.ServerName = sni
 	}
+	if ctx.Value(freshSessionKey{}) != nil {
+		tlsConf.ClientSessionCache = nil
+	}
 	// Replace existing ALPNs by H3
 	tlsConf.NextProtos = []string{NextProtoH3}
 
@@ -404,7 +478,7 @@ func (t *Transport) dial(ctx context.Context, hostname string) (*quic.Conn, clie
 	if err != nil {
 		return nil, nil, err
 	}
-	clientConn := t.newClientConn(conn)
+	clientConn := t.setupConn(conn, hostname)
 	go func() {
 		for {
 			str, err := conn.AcceptUniStream(context.Background())
@@ -415,6 +489,49 @@ func (t *Transport) dial(ctx context.Context, hostname string) (*quic.Conn, clie
 		}
 	}()
 	return conn, clientConn, nil
+}
+
+func (t *Transport) setupConn(conn *quic.Conn, hostname string) clientConn {
+	if t.newClientConn != nil {
+		return t.newClientConn(conn)
+	}
+	return t.clientConn(conn, hostname)
+}
+
+func (t *Transport) clientConn(conn *quic.Conn, hostname string) *ClientConn {
+	var remembered *qpackLimits
+	var remember func(qpackLimits)
+	if t.Browser != nil && hostname != "" {
+		t.limitsMutex.Lock()
+		// Without 0-RTT the settings are not known before the server sends them.
+		select {
+		case <-conn.HandshakeComplete():
+		default:
+			if limits, ok := t.limits[hostname]; ok {
+				remembered = &limits
+			}
+		}
+		t.limitsMutex.Unlock()
+		remember = func(limits qpackLimits) {
+			t.limitsMutex.Lock()
+			defer t.limitsMutex.Unlock()
+			if t.limits == nil || len(t.limits) >= 1000 {
+				t.limits = make(map[string]qpackLimits)
+			}
+			t.limits[hostname] = limits
+		}
+	}
+	return newClientConn(
+		conn,
+		t.EnableDatagrams,
+		t.AdditionalSettings,
+		t.MaxResponseHeaderBytes,
+		t.DisableCompression,
+		t.Logger,
+		t.Browser,
+		remembered,
+		remember,
+	)
 }
 
 func (t *Transport) resolveUDPAddr(ctx context.Context, network, addr string) (*net.UDPAddr, error) {
@@ -452,14 +569,7 @@ func (t *Transport) removeClient(hostname string) {
 // Obtaining a [ClientConn] is only needed for more advanced use cases, such as
 // using Extended CONNECT for WebTransport or the various MASQUE protocols.
 func (t *Transport) NewClientConn(conn *quic.Conn) *ClientConn {
-	c := newClientConn(
-		conn,
-		t.EnableDatagrams,
-		t.AdditionalSettings,
-		t.MaxResponseHeaderBytes,
-		t.DisableCompression,
-		t.Logger,
-	)
+	c := t.clientConn(conn, "")
 	go func() {
 		for {
 			str, err := conn.AcceptUniStream(context.Background())
@@ -478,14 +588,7 @@ func (t *Transport) NewClientConn(conn *quic.Conn) *ClientConn {
 // unidirectional streams and [ClientConn.HandleBidirectionalStream] for incoming bidirectional streams.
 func (t *Transport) NewRawClientConn(conn *quic.Conn) *RawClientConn {
 	return &RawClientConn{
-		ClientConn: newClientConn(
-			conn,
-			t.EnableDatagrams,
-			t.AdditionalSettings,
-			t.MaxResponseHeaderBytes,
-			t.DisableCompression,
-			t.Logger,
-		),
+		ClientConn: t.clientConn(conn, ""),
 	}
 }
 

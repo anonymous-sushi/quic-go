@@ -16,10 +16,10 @@ import (
 	"golang.org/x/net/http2/hpack"
 	"golang.org/x/net/idna"
 
+	"github.com/anonymous-sushi/quicx"
+	"github.com/anonymous-sushi/quicx/http3/qlog"
+	"github.com/anonymous-sushi/quicx/qlogwriter"
 	"github.com/quic-go/qpack"
-	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/http3/qlog"
-	"github.com/quic-go/quic-go/qlogwriter"
 )
 
 const bodyCopyBufferSize = 8 * 1024
@@ -28,6 +28,8 @@ type requestWriter struct {
 	mutex     sync.Mutex
 	encoder   *qpack.Encoder
 	headerBuf *bytes.Buffer
+	browser   *browserConn // nil unless imitating a browser
+	fields    []qpack.HeaderField
 }
 
 func newRequestWriter() *requestWriter {
@@ -72,6 +74,15 @@ func (w *requestWriter) writeHeaders(wr io.Writer, req *http.Request, gzip bool,
 	headerFields, err := w.encodeHeaders(req, gzip, trailers, actualContentLength(req), qlogger != nil)
 	if err != nil {
 		return err
+	}
+
+	if w.browser != nil {
+		fields := w.fields
+		w.fields = nil
+		if qlogger != nil {
+			qlogCreatedHeadersFrame(qlogger, streamID, 0, 0, headerFields)
+		}
+		return w.browser.writeRequest(wr, streamID, fields)
 	}
 
 	b := make([]byte, 0, 128)
@@ -230,7 +241,11 @@ func (w *requestWriter) encodeHeaders(req *http.Request, addGzipHeader bool, tra
 		if isForbiddenField(name, value, true) {
 			return
 		}
-		w.encoder.WriteField(qpack.HeaderField{Name: name, Value: value})
+		if w.browser != nil {
+			w.fields = append(w.fields, qpack.HeaderField{Name: name, Value: value})
+		} else {
+			w.encoder.WriteField(qpack.HeaderField{Name: name, Value: value})
+		}
 		if traceHeaders {
 			traceWroteHeaderField(trace, name, value)
 		}

@@ -4,24 +4,24 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	tls "github.com/saucesteals/tlsx"
 	"math/big"
 	"net"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/internal/qerr"
-	"github.com/quic-go/quic-go/internal/testdata"
-	"github.com/quic-go/quic-go/internal/utils"
-	"github.com/quic-go/quic-go/internal/wire"
-	"github.com/quic-go/quic-go/qlog"
-	"github.com/quic-go/quic-go/qlogwriter"
-	"github.com/quic-go/quic-go/quicvarint"
-	"github.com/quic-go/quic-go/testutils/events"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quicx/internal/qerr"
+	"github.com/anonymous-sushi/quicx/internal/testdata"
+	"github.com/anonymous-sushi/quicx/internal/utils"
+	"github.com/anonymous-sushi/quicx/internal/wire"
+	"github.com/anonymous-sushi/quicx/qlog"
+	"github.com/anonymous-sushi/quicx/qlogwriter"
+	"github.com/anonymous-sushi/quicx/quicvarint"
+	"github.com/anonymous-sushi/quicx/testutils/events"
 
 	"github.com/stretchr/testify/require"
 )
@@ -72,6 +72,7 @@ func TestErrorBeforeClientHelloGeneration(t *testing.T) {
 	cl := NewCryptoSetupClient(
 		protocol.ConnectionID{},
 		&wire.TransportParameters{},
+		nil,
 		tlsConf,
 		false,
 		utils.NewRTTStats(),
@@ -191,6 +192,7 @@ func handshakeWithTLSConf(
 	client := NewCryptoSetupClient(
 		protocol.ConnectionID{},
 		clientTransportParameters,
+		nil,
 		clientConf,
 		enable0RTT,
 		clientRTTStats,
@@ -290,6 +292,7 @@ func TestTransportParameters(t *testing.T) {
 	client := NewCryptoSetupClient(
 		protocol.ConnectionID{},
 		cTransportParameters,
+		nil,
 		clientConf,
 		false,
 		utils.NewRTTStats(),
@@ -601,6 +604,7 @@ func Test0RTTRejectionOnTransportParametersChanged(t *testing.T) {
 	client = NewCryptoSetupClient(
 		protocol.ConnectionID{},
 		&wire.TransportParameters{ActiveConnectionIDLimit: 2},
+		nil,
 		clientConf,
 		true,
 		utils.NewRTTStats(),

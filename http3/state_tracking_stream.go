@@ -6,7 +6,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/quic-go/quic-go"
+	"github.com/anonymous-sushi/quicx"
 )
 
 const streamDatagramQueueLen = 32
@@ -31,6 +31,9 @@ type stateTrackingStream struct {
 	datagramsRejected bool
 
 	clearer streamClearer
+
+	readCanceled bool
+	cancelDecode context.CancelCauseFunc // set while waiting for QPACK entries
 }
 
 var _ datagramStream = &stateTrackingStream{}
@@ -107,8 +110,31 @@ func (s *stateTrackingStream) TryWriteAll(b []byte) error {
 	return err
 }
 
+// decodeContext returns a context that ends with parent or when reading is canceled.
+func (s *stateTrackingStream) decodeContext(parent context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(parent)
+	s.mx.Lock()
+	defer s.mx.Unlock()
+	s.cancelDecode = cancel
+	if s.readCanceled {
+		cancel(s.recvErr)
+	}
+	return ctx, func() { cancel(nil) }
+}
+
 func (s *stateTrackingStream) CancelRead(e quic.StreamErrorCode) {
 	s.closeReceive(&quic.StreamError{StreamID: s.StreamID(), ErrorCode: e})
+	s.mx.Lock()
+	if _, reset := errors.AsType[*quic.StreamError](s.recvErr); reset && !s.readCanceled {
+		s.readCanceled = true
+		if s.cancelDecode != nil {
+			s.cancelDecode(s.recvErr)
+		}
+		if c, ok := s.clearer.(*rawConn); ok && c.browser != nil {
+			c.browser.decoder.Cancel(uint64(s.StreamID()))
+		}
+	}
+	s.mx.Unlock()
 	s.Stream.CancelRead(e)
 }
 

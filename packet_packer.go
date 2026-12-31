@@ -7,15 +7,15 @@ import (
 	"fmt"
 	"math/rand/v2"
 
-	"github.com/quic-go/quic-go/internal/ackhandler"
-	"github.com/quic-go/quic-go/internal/handshake"
-	"github.com/quic-go/quic-go/internal/monotime"
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/internal/qerr"
-	"github.com/quic-go/quic-go/internal/udp"
-	"github.com/quic-go/quic-go/internal/wire"
-	"github.com/quic-go/quic-go/qlog"
-	"github.com/quic-go/quic-go/qlogwriter"
+	"github.com/anonymous-sushi/quicx/internal/ackhandler"
+	"github.com/anonymous-sushi/quicx/internal/handshake"
+	"github.com/anonymous-sushi/quicx/internal/monotime"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quicx/internal/qerr"
+	"github.com/anonymous-sushi/quicx/internal/udp"
+	"github.com/anonymous-sushi/quicx/internal/wire"
+	"github.com/anonymous-sushi/quicx/qlog"
+	"github.com/anonymous-sushi/quicx/qlogwriter"
 )
 
 var errNothingToPack = errors.New("nothing to pack")
@@ -44,8 +44,10 @@ type payload struct {
 	// The number of DATAGRAM frames in frames.
 	// DATAGRAM frames are the last frames in frames.
 	numDatagramFrames int
-	ack               *wire.AckFrame
-	length            protocol.ByteCount
+	// ordered keeps the order of frames.
+	ordered bool
+	ack     *wire.AckFrame
+	length  protocol.ByteCount
 }
 
 type longHeaderPacket struct {
@@ -360,7 +362,7 @@ func (p *packetPacker) PackCoalescedPacket(onlyAck bool, maxSize protocol.ByteCo
 		return nil, err
 	}
 	var size protocol.ByteCount
-	if initialSealer != nil {
+	if initialSealer != nil && !p.skipsInitialACK(onlyAck) {
 		initialHdr, initialPayload = p.maybeGetCryptoPacket(
 			maxSize-protocol.ByteCount(initialSealer.Overhead()),
 			protocol.EncryptionInitial,
@@ -523,6 +525,14 @@ func (p *packetPacker) appendPacket(
 	return p.appendShortHeaderPacket(buf, connID, pn, pnLen, kp, pl, 0, maxPacketSize, sealer, false, v)
 }
 
+// skipsInitialACK reports whether Chromium would send no Initial packet anymore: its
+// delayed acknowledgment is not due yet when the end of the handshake makes it moot.
+func (p *packetPacker) skipsInitialACK(onlyAck bool) bool {
+	return !onlyAck && p.perspective == protocol.PerspectiveClient &&
+		p.cryptoStreamManager.initialStream != nil && p.cryptoStreamManager.initialStream.browser.chromium() &&
+		!p.cryptoStreamManager.HasData(protocol.EncryptionInitial) && p.cryptoStreamManager.HasData(protocol.EncryptionHandshake)
+}
+
 func (p *packetPacker) maybeGetCryptoPacket(
 	maxPacketSize protocol.ByteCount,
 	encLevel protocol.EncryptionLevel,
@@ -563,6 +573,14 @@ func (p *packetPacker) maybeGetCryptoPacket(
 		pl.ack = ack
 		pl.length = ack.Length(v)
 		maxPacketSize -= pl.length
+	}
+	if encLevel == protocol.EncryptionInitial {
+		if frames := p.cryptoStreamManager.initialStream.popFlight(); frames != nil {
+			pl.frames = scatter(append(pl.frames, frames...), maxPacketSize, &p.rand, v)
+			pl.length += maxPacketSize
+			pl.ordered = true
+			return hdr, pl
+		}
 	}
 	for p.cryptoStreamManager.HasData(encLevel) {
 		f, ok := p.cryptoStreamManager.PopCryptoFrame(encLevel, maxPacketSize, v)
@@ -1013,7 +1031,7 @@ func (p *packetPacker) appendPacketPayload(raw []byte, pl payload, paddingLen pr
 	// DATAGRAM frames are not shuffled, as this would reorder the datagrams delivered to the application.
 	// The last DATAGRAM frame also needs to stay at the end, since it might omit its length field.
 	toShuffle := pl.frames[:len(pl.frames)-pl.numDatagramFrames]
-	if len(toShuffle) > 1 {
+	if len(toShuffle) > 1 && !pl.ordered {
 		p.rand.Shuffle(
 			len(toShuffle),
 			func(i, j int) { toShuffle[i], toShuffle[j] = toShuffle[j], toShuffle[i] },

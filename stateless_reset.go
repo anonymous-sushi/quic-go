@@ -7,7 +7,7 @@ import (
 	"hash"
 	"sync"
 
-	"github.com/quic-go/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
 )
 
 type statelessResetter struct {

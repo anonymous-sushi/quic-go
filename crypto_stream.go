@@ -4,14 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"slices"
 	"strconv"
 
-	"github.com/quic-go/quic-go/internal/ackhandler"
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/internal/qerr"
-	"github.com/quic-go/quic-go/internal/wire"
+	"github.com/anonymous-sushi/quicx/internal/ackhandler"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quicx/internal/qerr"
+	"github.com/anonymous-sushi/quicx/internal/wire"
 )
 
 const disableClientHelloScramblingEnv = "QUIC_GO_DISABLE_CLIENTHELLO_SCRAMBLING"
@@ -148,6 +149,10 @@ type clientHelloCut struct {
 type initialCryptoStream struct {
 	baseCryptoStream
 
+	// flight holds a browser's first packets, one element for each.
+	browser *Browser
+	flight  [][]*wire.CryptoFrame
+
 	scramble bool
 	end      protocol.ByteCount
 	cuts     [2]clientHelloCut
@@ -171,6 +176,9 @@ func newInitialCryptoStream(isClient bool) *initialCryptoStream {
 }
 
 func (s *initialCryptoStream) HasData() bool {
+	if len(s.flight) > 0 {
+		return true
+	}
 	// The ClientHello might be written in multiple parts.
 	// In order to correctly split the ClientHello, we need the entire ClientHello has been queued.
 	if s.scramble && s.writeOffset == 0 && s.cuts[0].start == protocol.InvalidByteCount {
@@ -198,6 +206,14 @@ func (s *initialCryptoStream) Write(p []byte) (int, error) {
 			s.scramble = false
 			return len(p), nil
 		}
+		if s.browser.chromium() && splittable(s.writeBuf) {
+			first, second := split(s.writeBuf, rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())))
+			s.flight = [][]*wire.CryptoFrame{first, second}
+			s.writeOffset = protocol.ByteCount(len(s.writeBuf))
+			s.writeBuf = nil
+			s.scramble = false
+			return len(p), nil
+		}
 		s.end = protocol.ByteCount(len(s.writeBuf))
 		s.cuts[0].start = protocol.ByteCount(sniPos + sniLen/2) // right in the middle
 		s.cuts[0].end = protocol.ByteCount(sniPos + sniLen)
@@ -219,6 +235,19 @@ func (s *initialCryptoStream) Write(p []byte) (int, error) {
 		})
 	}
 	return len(p), nil
+}
+
+// popFlight returns the frames of a browser's next first-flight packet, if any.
+func (s *initialCryptoStream) popFlight() []ackhandler.Frame {
+	if s == nil || len(s.flight) == 0 {
+		return nil
+	}
+	var frames []ackhandler.Frame
+	for _, f := range s.flight[0] {
+		frames = append(frames, ackhandler.Frame{Frame: f, Handler: (*cryptoStreamAckHandler)(&s.baseCryptoStream)})
+	}
+	s.flight = s.flight[1:]
+	return frames
 }
 
 func (s *initialCryptoStream) PopCryptoFrame(maxLen protocol.ByteCount, v protocol.Version) (ackhandler.Frame, bool) {

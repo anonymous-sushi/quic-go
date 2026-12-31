@@ -4,19 +4,19 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	tls "github.com/saucesteals/tlsx"
 	"math/big"
 	"net"
 	"testing"
 	"time"
 
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/internal/qtls"
-	"github.com/quic-go/quic-go/internal/utils"
-	"github.com/quic-go/quic-go/internal/wire"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quicx/internal/qtls"
+	"github.com/anonymous-sushi/quicx/internal/utils"
+	"github.com/anonymous-sushi/quicx/internal/wire"
 
 	ossfuzzseeds "github.com/quic-go/go-ossfuzz-seeds"
 )
@@ -261,6 +261,7 @@ func fuzzRunHandshake(
 	client := NewCryptoSetupClient(
 		protocol.ConnectionID{},
 		clientTP,
+		nil,
 		clientConf,
 		enable0RTTClient,
 		&utils.RTTStats{},

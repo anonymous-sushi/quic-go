@@ -3,9 +3,9 @@ package http3
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
+	tls "github.com/saucesteals/tlsx"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/quic-go/quic-go"
+	"github.com/anonymous-sushi/quicx"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

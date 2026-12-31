@@ -1,6 +1,7 @@
 package http3
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/qlogwriter"
+	"github.com/anonymous-sushi/quicx"
+	"github.com/anonymous-sushi/quicx/qlogwriter"
 )
 
 const (
@@ -81,6 +82,9 @@ func newClientConn(
 	maxResponseHeaderBytes int,
 	disableCompression bool,
 	logger *slog.Logger,
+	browser *Browser,
+	remembered *qpackLimits,
+	remember func(qpackLimits),
 ) *ClientConn {
 	var qlogger qlogwriter.Recorder
 	if qlogTrace := conn.QlogTrace(); qlogTrace != nil {
@@ -108,6 +112,19 @@ func newClientConn(
 		qlogger,
 		c.logger,
 	)
+	if browser != nil {
+		b, err := newBrowserConn(conn, browser, maxResponseHeaderBytes)
+		if err != nil {
+			conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeInternalError), "")
+			b = &browserConn{Browser: browser} // never used: no stream can be opened
+		} else if remembered != nil {
+			b.useRemembered(*remembered)
+		}
+		b.remember = remember
+		c.rawConn.browser = b
+		c.requestWriter.browser = b
+		return c
+	}
 	// send the SETTINGs frame, using 0-RTT data, if possible
 	go func() {
 		_, err := c.rawConn.openControlStream(&settingsFrame{
@@ -245,6 +262,13 @@ func (c *ClientConn) RoundTrip(req *http.Request) (*http.Response, error) {
 	return rsp, err
 }
 
+// sendsEarly reports whether a request goes out as 0-RTT data if possible. Browsers
+// do that for methods that are safe to replay.
+func (c *ClientConn) sendsEarly(req *http.Request) bool {
+	return c.rawConn.browser != nil && (req.Method == http.MethodGet || req.Method == http.MethodHead) &&
+		(req.Body == nil || req.Body == http.NoBody)
+}
+
 func (c *ClientConn) roundTrip(req *http.Request) (*http.Response, error) {
 	// Immediately send out this request, if this is a 0-RTT request.
 	switch req.Method {
@@ -259,6 +283,9 @@ func (c *ClientConn) roundTrip(req *http.Request) (*http.Response, error) {
 		req = &reqCopy
 		req.Method = http.MethodHead
 	default:
+		if c.sendsEarly(req) {
+			break
+		}
 		// wait for the handshake to complete
 		select {
 		case <-c.conn.HandshakeComplete():
@@ -381,6 +408,14 @@ func (c *ClientConn) sendRequestBody(str *RequestStream, body io.ReadCloser, con
 func (c *ClientConn) doRequest(req *http.Request, str *RequestStream) (*http.Response, error) {
 	trace := httptrace.ContextClientTrace(req.Context())
 	var sendingReqFailed bool
+	uncork := func() {}
+	if c.rawConn.browser != nil {
+		uncork = c.conn.Cork()
+		defer uncork()
+		if req.Body != nil && req.Body != http.NoBody && req.ContentLength > 0 && len(req.Trailer) == 0 {
+			return c.doBrowserUpload(req, str, uncork)
+		}
+	}
 	if err := str.sendRequestHeader(req); err != nil {
 		traceWroteRequest(trace, err)
 		if c.logger != nil {
@@ -392,6 +427,7 @@ func (c *ClientConn) doRequest(req *http.Request, str *RequestStream) (*http.Res
 		if req.Body == nil {
 			traceWroteRequest(trace, nil)
 			str.Close()
+			uncork()
 		} else {
 			// send the request body asynchronously
 			go func() {
@@ -422,6 +458,109 @@ func (c *ClientConn) doRequest(req *http.Request, str *RequestStream) (*http.Res
 		}
 	}
 
+	return c.readResponse(req, str)
+}
+
+// doBrowserUpload sends a request with a body of known size like Chromium does: the
+// header, a single DATA frame and the first part of the body form one write.
+func (c *ClientConn) doBrowserUpload(req *http.Request, str *RequestStream, uncork func()) (*http.Response, error) {
+	trace := httptrace.ContextClientTrace(req.Context())
+	str.prefix = new(bytes.Buffer)
+	if err := str.sendRequestHeader(req); err != nil {
+		traceWroteRequest(trace, err)
+		return nil, err
+	}
+	go func() {
+		defer str.Close()
+		defer req.Body.Close()
+		err := c.upload(req, str, uncork)
+		traceWroteRequest(trace, err)
+		if err != nil {
+			str.CancelWrite(quic.StreamErrorCode(ErrCodeRequestCanceled))
+			if c.logger != nil {
+				c.logger.Debug("error writing request", "error", err)
+			}
+		}
+	}()
+	return c.readResponse(req, str)
+}
+
+func (c *ClientConn) upload(req *http.Request, str *RequestStream, uncork func()) error {
+	const chunkSize = 256 << 10
+	type chunk struct {
+		data []byte
+		err  error
+	}
+	buf := make([]byte, min(req.ContentLength, chunkSize))
+	read := func() chunk {
+		n, err := io.ReadAtLeast(req.Body, buf, 1)
+		for err == nil && n < len(buf) {
+			var m int
+			if m, err = req.Body.Read(buf[n:]); m == 0 && err == nil {
+				break
+			}
+			n += m
+		}
+		if err == io.EOF {
+			err = nil // the length tells whether anything is missing
+			if n == 0 {
+				err = io.ErrUnexpectedEOF
+			}
+		}
+		return chunk{buf[:n], err}
+	}
+	first := make(chan chunk, 1)
+	go func() { first <- read() }()
+	timer := time.NewTimer(10 * time.Millisecond)
+	defer timer.Stop()
+	head := (&dataFrame{Length: uint64(req.ContentLength)}).Append(str.prefix.Bytes())
+	var next chunk
+	select {
+	case next = <-first:
+	case <-timer.C:
+		// The body may depend on the response, so the header must not wait for it.
+		if _, err := str.str.writeUnframed(head); err != nil {
+			return err
+		}
+		head = nil
+		next = <-first
+	}
+	remaining := req.ContentLength
+	for {
+		if next.err != nil {
+			return next.err
+		}
+		if remaining -= int64(len(next.data)); remaining < 0 {
+			return fmt.Errorf("http: ContentLength=%d with a longer Body", req.ContentLength)
+		}
+		data := next.data
+		if len(head) > 0 {
+			data = append(head, data...)
+			head = nil
+		}
+		const small = 1000 // fits into a packet along with everything before it
+		if len(data) > small || remaining > 0 {
+			uncork()
+		}
+		if _, err := str.str.writeUnframed(data); err != nil {
+			return err
+		}
+		if remaining == 0 {
+			break
+		}
+		next = read()
+	}
+	if n, _ := io.ReadFull(req.Body, make([]byte, 1)); n > 0 {
+		return fmt.Errorf("http: ContentLength=%d with a longer Body", req.ContentLength)
+	}
+	err := str.Close()
+	uncork()
+	return err
+}
+
+// readResponse reads the final response header.
+func (c *ClientConn) readResponse(req *http.Request, str *RequestStream) (*http.Response, error) {
+	trace := httptrace.ContextClientTrace(req.Context())
 	// copy from net/http: support 1xx responses
 	var num1xx int // number of informational 1xx headers received
 	var res *http.Response
@@ -447,7 +586,7 @@ func (c *ClientConn) doRequest(req *http.Request, str *RequestStream) (*http.Res
 		}
 		break
 	}
-	connState := c.conn.ConnectionState().TLS
+	connState := c.conn.ConnectionState().TLS.Standard()
 	res.TLS = &connState
 	res.Request = req
 	return res, nil

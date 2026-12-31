@@ -2,7 +2,7 @@ package self_test
 
 import (
 	"context"
-	"crypto/tls"
+	cryptotls "crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/quic-go/quic-go/http3"
+	"github.com/anonymous-sushi/quicx/http3"
 	"github.com/stretchr/testify/require"
 )
 
@@ -49,7 +49,7 @@ func TestHTTPClientTrace(t *testing.T) {
 			eventQueue <- event{Key: "ConnectDone", Args: map[string]any{"network": network, "addr": addr, "err": err}}
 		},
 		TLSHandshakeStart: func() { eventQueue <- event{Key: "TLSHandshakeStart"} },
-		TLSHandshakeDone: func(state tls.ConnectionState, err error) {
+		TLSHandshakeDone: func(state cryptotls.ConnectionState, err error) {
 			eventQueue <- event{Key: "TLSHandshakeDone", Args: map[string]any{"state": state, "err": err}}
 		},
 		WroteHeaderField: func(key string, value []string) {
@@ -119,7 +119,7 @@ func TestHTTPClientTrace(t *testing.T) {
 			require.Nil(t, e.Args.(map[string]any)["err"])
 		case "TLSHandshakeDone":
 			require.Nil(t, e.Args.(map[string]any)["err"])
-			state := e.Args.(map[string]any)["state"].(tls.ConnectionState)
+			state := e.Args.(map[string]any)["state"].(cryptotls.ConnectionState)
 			require.Len(t, state.PeerCertificates, 1)
 			require.Equal(t, "localhost", state.PeerCertificates[0].DNSNames[0])
 		case "WroteHeaderField":

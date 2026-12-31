@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/quicvarint"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quicx/quicvarint"
 )
 
 // Clone clones a Config.
@@ -100,6 +100,7 @@ func populateConfig(config *Config) *Config {
 		initialPacketSize = protocol.MinInitialPacketSize
 	}
 	return &Config{
+		Browser:                          config.Browser,
 		GetConfigForClient:               config.GetConfigForClient,
 		Versions:                         versions,
 		HandshakeIdleTimeout:             handshakeIdleTimeout,

@@ -2,7 +2,7 @@ package quic
 
 import (
 	"context"
-	"crypto/tls"
+	tls "github.com/saucesteals/tlsx"
 	"net"
 	"runtime"
 	"testing"

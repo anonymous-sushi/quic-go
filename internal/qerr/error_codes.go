@@ -1,8 +1,8 @@
 package qerr
 
 import (
-	"crypto/tls"
 	"fmt"
+	tls "github.com/saucesteals/tlsx"
 )
 
 // TransportErrorCode is a QUIC transport error.

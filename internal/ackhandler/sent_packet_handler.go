@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/quic-go/quic-go/internal/congestion"
-	"github.com/quic-go/quic-go/internal/monotime"
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/internal/qerr"
-	"github.com/quic-go/quic-go/internal/utils"
-	"github.com/quic-go/quic-go/internal/wire"
-	"github.com/quic-go/quic-go/qlog"
-	"github.com/quic-go/quic-go/qlogwriter"
+	"github.com/anonymous-sushi/quicx/internal/congestion"
+	"github.com/anonymous-sushi/quicx/internal/monotime"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
+	"github.com/anonymous-sushi/quicx/internal/qerr"
+	"github.com/anonymous-sushi/quicx/internal/utils"
+	"github.com/anonymous-sushi/quicx/internal/wire"
+	"github.com/anonymous-sushi/quicx/qlog"
+	"github.com/anonymous-sushi/quicx/qlogwriter"
 )
 
 const (
@@ -74,6 +74,8 @@ func (p *handshakePacketNumbers) Highest() protocol.PacketNumber {
 }
 
 type sentPacketHandler struct {
+	chromium bool // packet numbers start at 1 and are often sent as a single byte
+	twoBytes bool // Chromium needs that many since the last ACK
 	// Packet numbers and their history are shared across encryption levels.
 	// ACK processing and loss detection still use the state for each space.
 	pns  *packetNumberGenerator
@@ -161,6 +163,7 @@ func NewSentPacketHandler(
 	h := &sentPacketHandler{
 		peerCompletedAddressValidation: pers == protocol.PerspectiveServer,
 		peerAddressValidated:           pers == protocol.PerspectiveClient || clientAddressValidated,
+		chromium:                       initialPN == 1,
 		pns:                            newPacketNumberGenerator(initialPN, skipPacketInitialPeriod, skipPacketMaxPeriod),
 		hist:                           *newSentPacketHistory(),
 		timeThresholdEighths:           defaultTimeThresholdEighths,
@@ -438,7 +441,14 @@ func (h *sentPacketHandler) getPacketNumberSpace(space protocol.PacketNumberSpac
 
 func (h *sentPacketHandler) ReceivedAck(ack *wire.AckFrame, encLevel protocol.EncryptionLevel, rcvTime monotime.Time) (bool /* contained 1-RTT packet */, error) {
 	acked1RTTPacket, err := h.receivedAck(ack, encLevel, rcvTime)
-	h.connStats.CongestionWindow.Store(uint64(h.congestion.GetCongestionWindow()))
+	cwnd := h.congestion.GetCongestionWindow()
+	h.connStats.CongestionWindow.Store(uint64(cwnd))
+	if h.chromium && encLevel == protocol.Encryption1RTT {
+		const packetSize = 1250
+		next := h.pns.Peek(true)
+		inFlight := max(next-h.appDataPackets.largestAcked, protocol.PacketNumber(cwnd/packetSize))
+		h.twoBytes = 4*inFlight >= 256
+	}
 	return acked1RTTPacket, err
 }
 
@@ -1137,6 +1147,12 @@ func (h *sentPacketHandler) PeekPacketNumber(space protocol.PacketNumberSpace) (
 	pnSpace := h.getPacketNumberSpace(space)
 	pn := h.pns.Peek(space == protocol.PacketNumberSpaceAppData)
 	// See section 17.1 of RFC 9000.
+	if h.chromium && !(pn == 2 && space == protocol.PacketNumberSpaceInitial) {
+		// Half the range of one byte limits how far the peer may be behind.
+		if unacked := pn - max(pnSpace.largestAcked, 0); !h.twoBytes && unacked < 128 {
+			return pn, protocol.PacketNumberLen1
+		}
+	}
 	return pn, protocol.PacketNumberLengthForHeader(pn, pnSpace.largestAcked)
 }
 

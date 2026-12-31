@@ -2,14 +2,14 @@ package self_test
 
 import (
 	"context"
-	"crypto/tls"
+	tls "github.com/saucesteals/tlsx"
 	"io"
 	"net"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/quic-go/quic-go"
+	"github.com/anonymous-sushi/quicx"
 
 	"github.com/stretchr/testify/require"
 )

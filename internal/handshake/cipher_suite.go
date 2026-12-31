@@ -5,10 +5,10 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/fips140"
-	"crypto/tls"
 	"fmt"
+	tls "github.com/saucesteals/tlsx"
 
-	"github.com/quic-go/quic-go/internal/protocol"
+	"github.com/anonymous-sushi/quicx/internal/protocol"
 
 	"golang.org/x/crypto/chacha20poly1305"
 )

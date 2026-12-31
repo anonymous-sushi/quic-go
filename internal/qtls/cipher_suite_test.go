@@ -2,12 +2,12 @@ package qtls
 
 import (
 	"crypto/fips140"
-	"crypto/tls"
 	"fmt"
+	tls "github.com/saucesteals/tlsx"
 	"net"
 	"testing"
 
-	"github.com/quic-go/quic-go/internal/testdata"
+	"github.com/anonymous-sushi/quicx/internal/testdata"
 
 	"github.com/stretchr/testify/require"
 )
